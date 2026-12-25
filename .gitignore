@@ -1,0 +1,4 @@
+.DS_Store
+.build/
+# App made by scripts/build-app.sh
+build/
