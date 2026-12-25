@@ -10,6 +10,8 @@ struct PocketView: View {
         case .web: WebPocket(hunt: hunt)
         case .decode: DecodePocket(hunt: hunt)
         case .report: ReportPocket(hunt: hunt)
+        case .training: TrainingPocket(training: hunt.training)
+        case .binaries, .network, .passwords: Empty(title: "\(hunt.pocket.name) is on its way", text: "This pocket has no tools yet.")
         }
     }
 

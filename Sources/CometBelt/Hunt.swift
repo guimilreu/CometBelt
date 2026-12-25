@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum Pocket: String, CaseIterable, Identifiable {
-    case map, web, decode, report
+    case map, web, decode, binaries, network, passwords, training, report
 
     var id: Self { self }
     var name: String { rawValue.capitalized }
@@ -11,6 +11,10 @@ enum Pocket: String, CaseIterable, Identifiable {
         case .map: "point.3.connected.trianglepath.dotted"
         case .web: "globe"
         case .decode: "wand.and.stars"
+        case .binaries: "cpu.fill"
+        case .network: "wave.3.right"
+        case .passwords: "key.fill"
+        case .training: "graduationcap.fill"
         case .report: "doc.text.fill"
         }
     }
@@ -44,11 +48,13 @@ struct Draft: Equatable {
     var problem: String?
     private(set) var isSending = false
 
+    let training: Training
     private let store: Store, settings: UserDefaults
     private var saving: Task<Void, Never>?
 
     init(store: Store = Store(), settings: UserDefaults = .standard) {
         (self.store, self.settings) = (store, settings)
+        training = Training(store: store)
         let kept = (settings.stringArray(forKey: "belt") ?? []).compactMap(Pocket.init)
         belt = kept + Pocket.allCases.filter { !kept.contains($0) }
         projects = store.load()

@@ -22,6 +22,7 @@
 - **Scope comes first.** You write what a program lets you test, and what it doesn't. A request to anywhere else is not sent.
 - **See what is left.** CometBelt lists the addresses that pages point to and you haven't opened. The moon fills up as you open them.
 - **Bring what your browser recorded.** Open a HAR file, saved from the network panel of any browser. Only what is in scope comes in.
+- **Keep track of what you learn.** Training holds your labs, notes and study time, the same in every project.
 - **Make the belt yours.** Drag the pockets to the order you like.
 
 To look around without a project, choose **Look around an example** in the first window, or **Help → Open the Example**.
@@ -30,7 +31,7 @@ To look around without a project, choose **Look around an example** in the first
 
 | Shortcut | |
 | --- | --- |
-| ⌘1 to ⌘4 | Open a pocket of the belt |
+| ⌘1 to ⌘8 | Open a pocket of the belt |
 | ⌘[, ⌘] | Earlier, later |
 | ⌘0 | Back to now |
 
@@ -68,6 +69,7 @@ Reports hide sign-in headers, cookies, tokens, and fields named like a password 
 
 ## Known limits
 
+- The Binaries, Network and Passwords pockets have no tools yet.
 - It sends one request at a time. It has no proxy to intercept a browser, and no scanner.
 - Redirects are shown, not followed. Cookies are never sent by themselves: put them in the headers.
 - macOS writes some headers on its own, such as `Host`, `Content-Length` and `Connection`.
@@ -77,7 +79,7 @@ Reports hide sign-in headers, cookies, tokens, and fields named like a password 
 
 ## What comes next
 
-Pockets for network captures, programs and training, and a proxy to see what your browser sends. Tell us what you miss the most in an [issue](https://github.com/guimilreu/CometBelt/issues).
+Tools for the Binaries, Network and Passwords pockets, and a proxy to see what your browser sends. Tell us what you miss the most in an [issue](https://github.com/guimilreu/CometBelt/issues).
 
 ## Development
 

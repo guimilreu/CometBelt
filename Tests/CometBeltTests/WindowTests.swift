@@ -31,7 +31,7 @@ import Testing
     }
     /// The middle of the belt, which stays at the bottom of the window.
     private var belt: Double { window.contentView!.bounds.height - 48 }
-    private func pocket(_ index: Int) -> Double { 580 + (Double(index) - 1.5) * Belt.slot }
+    private func pocket(_ index: Int) -> Double { 580 + (Double(index) - Double(Pocket.allCases.count - 1) / 2) * Belt.slot }
 
     @Test func theCometGoesBackInTime() async throws {
         hunt.openExample()
@@ -49,15 +49,15 @@ import Testing
     @Test func pocketsOpenAndMove() async throws {
         hunt.openExample()
         try await Task.sleep(for: .milliseconds(600))
-        #expect(hunt.belt == [.map, .web, .decode, .report])
+        #expect(hunt.belt == Pocket.allCases)
         try await mouse(.leftMouseDown, pocket(1), belt)
         try await mouse(.leftMouseUp, pocket(1), belt)
         #expect(hunt.pocket == .web)
-        try await drag(from: pocket(3), to: pocket(0), y: belt)
-        #expect(hunt.belt == [.report, .map, .web, .decode])
+        try await drag(from: pocket(7), to: pocket(0), y: belt)
+        #expect(hunt.belt == [.report] + Pocket.allCases.dropLast())
         #expect(hunt.pocket == .web)
         #expect(Hunt(store: Store(folder: Self.folder), settings: Self.settings).belt == hunt.belt)
-        hunt.move(.report, to: 3)
+        hunt.move(.report, to: 7)
     }
 
     @Test func workIsSavedAndTheExampleIsNot() throws {

@@ -11,10 +11,15 @@ nonisolated struct Store: Sendable {
             .sorted { $0.created < $1.created }
     }
 
-    func save(_ project: Project) throws {
+    func save(_ project: Project) throws { try write(project, to: file(project.id)) }
+
+    func loadLabs() -> [Lab] { (try? JSONDecoder().decode([Lab].self, from: Data(contentsOf: training))) ?? [] }
+    func save(_ labs: [Lab]) throws { try write(labs, to: training) }
+    private var training: URL { folder.appending(path: "training.json") }
+
+    private func write(_ value: some Encodable, to file: URL) throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let file = file(project.id)
-        try JSONEncoder().encode(project).write(to: file, options: .atomic)
+        try JSONEncoder().encode(value).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 

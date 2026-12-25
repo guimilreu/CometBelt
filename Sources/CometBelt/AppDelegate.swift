@@ -35,7 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
-    func applicationWillTerminate(_ notification: Notification) { hunt.flush() }
+    func applicationWillTerminate(_ notification: Notification) {
+        hunt.flush()
+        hunt.training.close()
+    }
 
     // In full screen the empty toolbar would become a strip over the panel.
     func windowWillEnterFullScreen(_ notification: Notification) { window.toolbar = nil }

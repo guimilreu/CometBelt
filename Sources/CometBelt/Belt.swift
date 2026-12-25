@@ -8,7 +8,7 @@ struct Belt: View {
     /// Where the dragged pocket was when the drag began.
     @State private var start: Int?
 
-    static let slot = 104.0, height = 68.0, rise = 20.0, side = 16.0
+    static let slot = 94.0, height = 68.0, rise = 20.0, side = 16.0
 
     var body: some View {
         ZStack(alignment: .topLeading) {
