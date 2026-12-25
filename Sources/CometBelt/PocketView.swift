@@ -9,9 +9,11 @@ struct PocketView: View {
         case .map: MapPocket(hunt: hunt)
         case .web: WebPocket(hunt: hunt)
         case .decode: DecodePocket(hunt: hunt)
+        case .binaries: BinariesPocket(hunt: hunt)
+        case .network: NetworkPocket(hunt: hunt)
+        case .passwords: PasswordsPocket(hunt: hunt)
         case .report: ReportPocket(hunt: hunt)
         case .training: TrainingPocket(training: hunt.training)
-        case .binaries, .network, .passwords: Empty(title: "\(hunt.pocket.name) is on its way", text: "This pocket has no tools yet.")
         }
     }
 
@@ -44,6 +46,12 @@ private struct MapPocket: View {
 
     var body: some View {
         ScrollView {
+            HStack(spacing: 12) {
+                Button { Task { await hunt.findPages() } } label: { Label(hunt.isFinding ? "Asking the sites…" : "Find more pages", systemImage: "sparkle.magnifyingglass") }.buttonStyle(Pill()).disabled(hunt.isFinding)
+                Text("Reads the lists of addresses that the sites publish, only in scope.").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
+                Spacer()
+            }
+            .padding([.horizontal, .top], 14)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 12)], spacing: 12) {
                 ForEach(hunt.sites) { site in
                     Button { withAnimation(.liquid) { hunt.openWeb(site) } } label: { card(site) }.buttonStyle(.plain).help("See the requests of \(site.host)")
@@ -107,6 +115,7 @@ private struct DecodePocket: View {
                 Text(result.text.prefix(4000)).font(.system(size: 12, weight: .medium, design: .monospaced)).foregroundStyle(Palette.soft).textSelection(.enabled).lineLimit(14)
             }
             Spacer(minLength: 0)
+            Button { withAnimation(.liquid) { hunt.decoding = result.text } } label: { Image(systemName: "arrow.left") }.buttonStyle(Pill(tone: .back, isRound: true)).help("Continue from this").accessibilityLabel("Continue from \(result.name)")
             Button { PocketView.copy(result.text) } label: { Image(systemName: "doc.on.doc.fill") }.buttonStyle(Pill(tone: .back, isRound: true)).help("Copy").accessibilityLabel("Copy \(result.name)")
         }
         .padding(16)
@@ -116,12 +125,16 @@ private struct DecodePocket: View {
 
 private struct ReportPocket: View {
     let hunt: Hunt
+    @State private var isEditingTemplate = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Button { withAnimation(.liquid) { hunt.addFinding() } } label: { Label("New finding", systemImage: "plus") }.buttonStyle(Pill())
+                    Button { isEditingTemplate = true } label: { Image(systemName: "doc.badge.gearshape") }
+                        .buttonStyle(Pill(tone: hunt.project?.template.isEmpty == false ? .dark : .mist, isRound: true)).help("The form this program wants for its reports").accessibilityLabel("Report template")
+                        .sheet(isPresented: $isEditingTemplate) { TemplateForm(hunt: hunt) }
                     Spacer()
                     if hunt.findings.contains(where: { $0.readyAt != nil }) {
                         Button("Save report…", action: save).buttonStyle(Pill(tone: .hot)).help("Every finding that is ready, in Markdown")
@@ -136,7 +149,7 @@ private struct ReportPocket: View {
             if let finding = hunt.findings.first(where: { $0.id == hunt.finding }) {
                 FindingEditor(hunt: hunt, finding: finding).id(finding.id).padding(.bottom, PocketView.beltSpace)
             } else {
-                Empty(title: hunt.findings.isEmpty ? "Nothing to report yet" : "Pick a finding", text: "Keep a request as proof in Web, and it lands here.")
+                Empty(title: hunt.findings.isEmpty ? "Nothing to report yet" : "Pick a finding", text: "Keep a request, network check, binary or auth audit as proof, and it lands here.")
             }
         }
         .padding([.horizontal, .top], 14)
@@ -179,6 +192,12 @@ private struct ReportPocket: View {
 private struct FindingEditor: View {
     let hunt: Hunt
     let finding: Finding
+    @State private var part = 0
+
+    private static let parts: [(name: String, path: WritableKeyPath<Finding, String>, hint: String)] = [
+        ("Summary", \.notes, "What happens"), ("Steps", \.steps, "How someone else can see it, one step at a time"),
+        ("Impact", \.impact, "Why it matters, and to whom"), ("Fix", \.fix, "What would solve it")
+    ]
 
     private func binding<Value>(_ path: WritableKeyPath<Finding, Value>) -> Binding<Value> {
         Binding { finding[keyPath: path] } set: { value in hunt.update(finding.id) { $0[keyPath: path] = value } }
@@ -194,19 +213,33 @@ private struct FindingEditor: View {
                         .accessibilityAddTraits(finding.severity == severity ? .isSelected : [])
                 }
             }
-            CodeText(binding(\.notes), isCode: false)
+            HStack(spacing: 18) {
+                ForEach(Self.parts.indices, id: \.self) { index in
+                    let isEmpty = finding[keyPath: Self.parts[index].path].isEmpty
+                    Button { part = index } label: {
+                        HStack(spacing: 6) {
+                            Text(Self.parts[index].name)
+                            if !isEmpty { Circle().fill(Palette.hot).frame(width: 6, height: 6) }
+                        }
+                    }
+                    .buttonStyle(.plain).font(.wide(12, .bold)).foregroundStyle(part == index ? Palette.ink : Palette.soft)
+                    .accessibilityAddTraits(part == index ? .isSelected : [])
+                }
+            }
+            CodeText(binding(Self.parts[part].path), isCode: false)
+                .id(part)
                 .overlay(alignment: .topLeading) {
-                    if finding.notes.isEmpty { Text("What happens, why it matters, and how to fix it").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft).allowsHitTesting(false) }
+                    if finding[keyPath: Self.parts[part].path].isEmpty { Text(Self.parts[part].hint).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.soft).allowsHitTesting(false) }
                 }
                 .padding(16)
                 .background(Palette.back, in: .rect(cornerRadius: 22, style: .continuous))
             ForEach(finding.proofs, id: \.self) { id in
-                if let proof = hunt.project?.exchanges.first(where: { $0.id == id }) {
+                if let proof = hunt.proofItem(id) {
                     HStack(spacing: 8) {
-                        Image(systemName: "bookmark.fill").foregroundStyle(Palette.hot)
-                        Text("\(proof.method) \(proof.host)\(proof.path)").lineLimit(1).truncationMode(.middle)
+                        Image(systemName: proof.symbol).foregroundStyle(Palette.hot)
+                        Text(proof.title).lineLimit(1).truncationMode(.middle)
                         Spacer(minLength: 0)
-                        Button("See it") { withAnimation(.liquid) { (hunt.host, hunt.exchange, hunt.pocket) = (nil, id, .web) } }.buttonStyle(.plain).foregroundStyle(Palette.mark)
+                        Button("See it") { withAnimation(.liquid) { hunt.openProof(id) } }.buttonStyle(.plain).foregroundStyle(Palette.mark)
                         Button { withAnimation(.liquid) { hunt.toggle(id, in: finding.id) } } label: { Image(systemName: "xmark") }.buttonStyle(.plain).accessibilityLabel("Remove this proof")
                     }
                     .font(.system(size: 13, weight: .semibold))

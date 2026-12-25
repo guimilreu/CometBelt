@@ -18,6 +18,7 @@ nonisolated enum Decoder {
         add("From URL", text.removingPercentEncoding)
         if text.count >= 4 { add("From Base64", readable(base64(text))) }
         add("From hex", readable(hex(text)))
+        add("From HTML", unescaped(text))
         add("Tidy JSON", pretty(Data(text.utf8)))
         if let seconds = Double(text), (1e9..<1e13).contains(seconds) { add("From Unix time", Date(timeIntervalSince1970: seconds > 1e11 ? seconds / 1000 : seconds).formatted(.iso8601)) }
         return results
@@ -29,11 +30,24 @@ nonisolated enum Decoder {
         return [
             Result(name: "To URL", text: text.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? text),
             Result(name: "To Base64", text: data.base64EncodedString()),
+            Result(name: "To Base64 for links", text: data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")),
+            Result(name: "To HTML", text: [("&", "&amp;"), ("<", "&lt;"), (">", "&gt;"), ("\"", "&quot;"), ("'", "&#39;")].reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1) }),
             Result(name: "To hex", text: data.map { String(format: "%02x", $0) }.joined()),
+            Result(name: "MD5", text: Insecure.MD5.hash(data: data).map { String(format: "%02x", $0) }.joined()),
+            Result(name: "SHA-1", text: Insecure.SHA1.hash(data: data).map { String(format: "%02x", $0) }.joined()),
             Result(name: "SHA-256", text: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
         ]
     }
 
+    /// The five names every page uses, and any character by number.
+    private static func unescaped(_ text: String) -> String {
+        let names = ["amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": "\u{A0}"]
+        return text.replacing(/&(?:#(\d{1,7})|#[xX]([0-9a-fA-F]{1,6})|(\w+));/) { match in
+            if let name = match.3 { return names[String(name)] ?? String(match.0) }
+            let number = match.1.flatMap { UInt32($0) } ?? match.2.flatMap { UInt32($0, radix: 16) }
+            return number.flatMap(Unicode.Scalar.init).map { String(Character($0)) } ?? String(match.0)
+        }
+    }
     private static func base64(_ text: String) -> Data? {
         var text = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/").filter { !$0.isWhitespace && $0 != "=" }
         text += String(repeating: "=", count: (4 - text.count % 4) % 4)

@@ -11,7 +11,7 @@ import Testing
         let app = AppDelegate(hunt: Hunt(store: Store(folder: folder), settings: settings))
         app.applicationWillFinishLaunching(Notification(name: NSApplication.willFinishLaunchingNotification))
         app.window.setFrameAutosaveName("")
-        app.window.setContentSize(CGSize(width: 1160, height: 760))
+        app.window.setContentSize(CGSize(width: 1000, height: 690))
         app.window.orderFrontRegardless()
         return app
     }()
@@ -31,18 +31,19 @@ import Testing
     }
     /// The middle of the belt, which stays at the bottom of the window.
     private var belt: Double { window.contentView!.bounds.height - 48 }
-    private func pocket(_ index: Int) -> Double { 580 + (Double(index) - Double(Pocket.allCases.count - 1) / 2) * Belt.slot }
+    private var width: Double { window.contentView!.bounds.width }
+    private func pocket(_ index: Int) -> Double { width / 2 + (Double(index) - Double(Pocket.allCases.count - 1) / 2) * Belt.slot }
 
     @Test func theCometGoesBackInTime() async throws {
         hunt.openExample()
         try await Task.sleep(for: .milliseconds(600))
         let all = hunt.exchanges.count
         #expect(hunt.isNow)
-        try await drag(from: 1100, to: 580, y: 340)
+        try await drag(from: width - 60, to: width / 2, y: 340)
         #expect(!hunt.isNow)
         #expect((hunt.timeline.last * 4 / 10...hunt.timeline.last * 6 / 10).contains(hunt.moment))
         #expect(hunt.exchanges.count < all && hunt.findings.count < 3)
-        try await drag(from: 580, to: 1130, y: 340)
+        try await drag(from: width / 2, to: width - 30, y: 340)
         #expect(hunt.isNow && hunt.exchanges.count == all)
     }
 

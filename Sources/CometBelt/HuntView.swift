@@ -49,7 +49,7 @@ private struct Bar: View {
     let hunt: Hunt
     @Binding var form: ProjectForm.Kind?
     @Namespace private var mark
-    @Environment(\.colorScheme) private var scheme
+    @SwiftUI.Environment(\.colorScheme) private var scheme
 
     var body: some View {
         HStack(spacing: 6) {
@@ -157,7 +157,7 @@ struct ProjectForm: View {
 
     let hunt: Hunt
     let kind: Kind
-    @Environment(\.dismiss) private var dismiss
+    @SwiftUI.Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var allowed = ""
     @State private var denied = ""

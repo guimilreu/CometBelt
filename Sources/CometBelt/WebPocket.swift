@@ -5,8 +5,12 @@ import UniformTypeIdentifiers
 struct WebPocket: View {
     @Bindable var hunt: Hunt
     @State private var isWritingMore = false
-    @State private var showsWaiting = false
+    @State private var tab = Tab.requests
     @State private var isPicking = false
+    @State private var isSaving = false
+    @State private var isEditingValues = false
+
+    private enum Tab { case requests, waiting, saved, browser }
 
     private static let methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
@@ -21,7 +25,12 @@ struct WebPocket: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(spacing: 4) {
                     header
-                    if showsWaiting { waiting } else { requests }
+                    switch tab {
+                    case .requests: requests
+                    case .waiting: waiting
+                    case .saved: SavedList(hunt: hunt)
+                    case .browser: BrowserList(hunt: hunt)
+                    }
                 }
                 if let exchange = hunt.exchanges.first(where: { $0.id == hunt.exchange }) {
                     ExchangeView(hunt: hunt, exchange: exchange) { withAnimation(.liquid) { (hunt.pocket, isWritingMore) = (.web, true) } }
@@ -32,6 +41,7 @@ struct WebPocket: View {
             }
         }
         .padding([.horizontal, .top], 14)
+        .sheet(isPresented: $isEditingValues) { EnvironmentForm(hunt: hunt) }
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [UTType(filenameExtension: "har") ?? .json, .json]) { result in
             guard case .success(let url) = result else { return }
             let isOpen = url.startAccessingSecurityScopedResource()
@@ -47,11 +57,24 @@ struct WebPocket: View {
                 .buttonStyle(Pill())
                 .fixedSize()
                 .accessibilityLabel("Method")
+            Menu(hunt.project?.environments.first { $0.id == hunt.project?.environment }?.name ?? "No environment") {
+                ForEach(hunt.project?.environments ?? []) { environment in Button(environment.name) { hunt.use(environment.id) } }
+                if hunt.project?.environments.isEmpty == false { Button("No environment") { hunt.use(nil) }; Divider() }
+                Button("Edit environments…") { isEditingValues = true }
+            }
+            .menuStyle(.button)
+            .buttonStyle(Pill())
+            .fixedSize()
+            .help("Write {{name}} in a request to use a value from here")
+            .accessibilityLabel("Environment")
             Field(hint: "https://", text: $hunt.draft.address, isCode: true, onSubmit: send)
             Button { withAnimation(.liquid) { isWritingMore.toggle() } } label: { Image(systemName: "text.alignleft") }
                 .buttonStyle(Pill(tone: isWritingMore ? .dark : .mist, isRound: true)).help("Headers and body").accessibilityLabel("Headers and body")
+            Button { isSaving = true } label: { Image(systemName: "star.fill") }
+                .buttonStyle(Pill(isRound: true)).help("Save this request").accessibilityLabel("Save this request")
+                .popover(isPresented: $isSaving) { SaveForm(hunt: hunt) { tab = .saved } }
             Button { isPicking = true } label: { Image(systemName: "square.and.arrow.down.fill") }
-                .buttonStyle(Pill(isRound: true)).help("Bring in a HAR file, saved from the network panel of a browser").accessibilityLabel("Bring in a HAR file")
+                .buttonStyle(Pill(isRound: true)).help("Bring in a HAR file from a browser, or a collection or environment from Postman").accessibilityLabel("Bring in a file")
             Button(hunt.isSending ? "Sending…" : "Send", action: send).buttonStyle(Pill(tone: .hot)).disabled(hunt.isSending)
         }
     }
@@ -72,8 +95,10 @@ struct WebPocket: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            tab("Requests", isOn: !showsWaiting) { showsWaiting = false }
-            tab("Not opened (\(addresses.count))", isOn: showsWaiting) { showsWaiting = true }
+            choice("Requests", .requests)
+            choice("Not opened (\(addresses.count))", .waiting)
+            choice("Saved (\(hunt.project?.saved.count ?? 0))", .saved)
+            choice(hunt.browser.held.isEmpty ? "Browser" : "Browser (\(hunt.browser.held.count))", .browser)
             Spacer()
             if let host = hunt.host {
                 Button { withAnimation(.liquid) { hunt.host = nil } } label: { Label("Only \(host)", systemImage: "xmark") }
@@ -84,8 +109,8 @@ struct WebPocket: View {
         .frame(height: 38)
         .background(Palette.mist, in: .capsule)
     }
-    private func tab(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
-        Button(title, action: action).buttonStyle(.plain).font(.wide(12, .bold)).foregroundStyle(isOn ? Palette.ink : Palette.soft).fixedSize().accessibilityAddTraits(isOn ? .isSelected : [])
+    private func choice(_ title: String, _ value: Tab) -> some View {
+        Button(title) { tab = value }.buttonStyle(.plain).font(.wide(12, .bold)).foregroundStyle(tab == value ? Palette.ink : Palette.soft).fixedSize().accessibilityAddTraits(tab == value ? .isSelected : [])
     }
 
     @ViewBuilder private var requests: some View {
@@ -161,6 +186,7 @@ private struct ExchangeView: View {
                 .menuStyle(.button)
                 .buttonStyle(Pill(tone: .hot))
                 .fixedSize()
+                Button("Copy as cURL") { PocketView.copy(exchange.curl) }.buttonStyle(Pill(tone: .ghost)).help("It may hold passwords and cookies")
                 Button("Edit and resend") { hunt.write(exchange); onEdit() }.buttonStyle(Pill(tone: .ghost))
             }
         }

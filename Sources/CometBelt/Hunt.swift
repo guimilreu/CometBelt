@@ -26,9 +26,17 @@ struct Site: Identifiable {
     var id: String { host }
 }
 
-/// A request being written.
-struct Draft: Equatable {
-    var method = "GET", address = "", headers = "User-Agent: CometBelt", body = ""
+struct NetDraft: Equatable {
+    var kind = NetKind.tls
+    var target = ""
+    var extraPorts = ""
+    var payload = ""
+}
+
+struct ProofItem: Identifiable, Equatable {
+    let id: UUID
+    let symbol: String
+    let title: String
 }
 
 /// What is on the screen: a project, a pocket of the belt and a moment in time.
@@ -42,13 +50,24 @@ struct Draft: Equatable {
     private(set) var belt: [Pocket]
     var host: String?
     var exchange: UUID?
+    var netRecord: UUID?
+    var binary: UUID?
+    var passwordRecord: UUID?
     var finding: UUID?
     var draft = Draft()
+    var netDraft = NetDraft()
     var decoding = ""
+    var passwordInput = ""
+    var passwordSalt = ""
+    var passwordCandidates = ""
     var problem: String?
     private(set) var isSending = false
+    private(set) var isFinding = false
+    private(set) var isCheckingNet = false
+    private(set) var isInspectingBinary = false
 
     let training: Training
+    let browser = Browser()
     private let store: Store, settings: UserDefaults
     private var saving: Task<Void, Never>?
 
@@ -67,8 +86,12 @@ struct Draft: Equatable {
         guard id != project?.id, let new = projects.first(where: { $0.id == id }) else { return }
         flush()
         project = new
-        (past, host, exchange, finding, problem) = (nil, nil, nil, nil, nil)
-        draft = Draft(address: new.scope.allowed.first.map { "https://" + ($0.hasPrefix("*.") ? String($0.dropFirst(2)) : $0) + "/" } ?? "")
+        (past, host, exchange, netRecord, binary, passwordRecord, finding, problem) = (nil, nil, nil, nil, nil, nil, nil, nil)
+        let firstHost = new.scope.allowed.first.map { $0.hasPrefix("*.") ? String($0.dropFirst(2)) : $0 }
+        draft = Draft(address: firstHost.map { "https://\($0)/" } ?? "")
+        netDraft = NetDraft(target: firstHost ?? "")
+        binary = new.binaries.last?.id
+        passwordRecord = new.passwordRecords.last?.id
         refresh()
     }
     func create(name: String, allowed: String, denied: String) {
@@ -127,6 +150,9 @@ struct Draft: Equatable {
     func go(to index: Int) {
         past = index >= timeline.last ? nil : timeline.ends[max(0, index)]
         if let exchange, !exchanges.contains(where: { $0.id == exchange }) { self.exchange = nil }
+        if let netRecord, !netRecords.contains(where: { $0.id == netRecord }) { self.netRecord = nil }
+        if let binary, !binaries.contains(where: { $0.id == binary }) { self.binary = nil }
+        if let passwordRecord, !passwordRecords.contains(where: { $0.id == passwordRecord }) { self.passwordRecord = nil }
         if let finding, !findings.contains(where: { $0.id == finding }) { self.finding = nil }
     }
     private func has(_ date: Date) -> Bool { past.map { date < $0 } ?? true }
@@ -135,6 +161,10 @@ struct Draft: Equatable {
 
     var exchanges: [Exchange] { project?.exchanges.filter { has($0.date) } ?? [] }
     var shown: [Exchange] { exchanges.filter { host == nil || $0.host == host }.sorted { $0.date > $1.date } }
+    var netRecords: [NetRecord] { project?.netRecords.filter { has($0.date) } ?? [] }
+    var shownNetRecords: [NetRecord] { netRecords.filter { host == nil || $0.host == host }.sorted { $0.date > $1.date } }
+    var binaries: [BinaryRecord] { (project?.binaries.filter { has($0.date) } ?? []).sorted { $0.date > $1.date } }
+    var passwordRecords: [PasswordRecord] { (project?.passwordRecords.filter { has($0.date) } ?? []).sorted { $0.date > $1.date } }
     var findings: [Finding] { project?.findings.filter { has($0.date) } ?? [] }
     func isReady(_ finding: Finding) -> Bool { finding.readyAt.map(has) ?? false }
 
@@ -148,28 +178,51 @@ struct Draft: Equatable {
         return opened == 0 ? 0 : Double(opened) / Double(opened + waiting)
     }
     var sites: [Site] {
-        let requests = Dictionary(grouping: exchanges, by: \.host), waiting = Dictionary(grouping: waiting) { URL(string: $0)?.host()?.lowercased() ?? "" }
+        let requests = Dictionary(grouping: exchanges, by: \.host)
+        let checks = Dictionary(grouping: netRecords.filter { !$0.host.isEmpty }, by: \.host)
+        let waiting = Dictionary(grouping: waiting) { URL(string: $0)?.host()?.lowercased() ?? "" }
         let untouched = (project?.scope.allowed ?? []).filter { !$0.hasPrefix("*.") }
-        return Set(requests.keys).union(waiting.keys).union(untouched).map { host in
-            let own = Set(requests[host, default: []].map(\.id))
-            return Site(host: host, first: requests[host]?.map(\.date).min(), requests: own.count, findings: findings.count { !own.isDisjoint(with: $0.proofs) }, waiting: waiting[host]?.count ?? 0)
+        return Set(requests.keys).union(checks.keys).union(waiting.keys).union(untouched).map { host in
+            let reqIDs = Set(requests[host, default: []].map(\.id))
+            let netIDs = Set(checks[host, default: []].map(\.id))
+            let ownProofIDs = reqIDs.union(netIDs)
+            let earliest = ((requests[host]?.map(\.date) ?? []) + (checks[host]?.map(\.date) ?? [])).min()
+            return Site(host: host, first: earliest, requests: reqIDs.count, findings: findings.count { !ownProofIDs.isDisjoint(with: $0.proofs) }, waiting: waiting[host]?.count ?? 0)
         }.sorted { ($0.first ?? .distantFuture, $0.host) < ($1.first ?? .distantFuture, $1.host) }
     }
 
     var title: String {
         let ready = findings.count(where: isReady)
         if ready > 0 { return ready == 1 ? "1 finding ready" : "\(ready) findings ready" }
-        return findings.isEmpty ? exchanges.isEmpty ? "Ready to explore" : "Looking around" : "On to something"
+        let hasWork = !exchanges.isEmpty || !netRecords.isEmpty || !binaries.isEmpty || !passwordRecords.isEmpty
+        return findings.isEmpty ? (!hasWork ? "Ready to explore" : "Looking around") : "On to something"
     }
     var detail: String {
         let open = findings.count { !isReady($0) }, sites = sites.count { $0.requests > 0 }
-        if exchanges.isEmpty { return "Send your first request, or bring in what your browser recorded" }
+        if exchanges.isEmpty {
+            let parts = [
+                netRecords.isEmpty ? nil : "\(netRecords.count) \(netRecords.count == 1 ? "network check" : "network checks")",
+                binaries.isEmpty ? nil : "\(binaries.count) \(binaries.count == 1 ? "binary" : "binaries")",
+                passwordRecords.isEmpty ? nil : "\(passwordRecords.count) \(passwordRecords.count == 1 ? "auth audit" : "auth audits")"
+            ].compactMap { $0 }
+            if !parts.isEmpty {
+                return parts.joined(separator: ", ") + (open > 0 ? ", \(open) \(open == 1 ? "finding" : "findings") to finish" : "")
+            }
+            return "Send your first request, or bring in what your browser recorded"
+        }
         return "\(sites) \(sites == 1 ? "site" : "sites"), \(Int((explored * 100).rounded()))% of the known pages opened" + (open > 0 ? ", \(open) \(open == 1 ? "finding" : "findings") to finish" : "")
     }
 
     private func refresh() {
         guard let project else { return }
-        timeline = Timeline([project.created] + project.exchanges.map(\.date) + project.findings.map(\.date))
+        timeline = Timeline(
+            [project.created]
+                + project.exchanges.map(\.date)
+                + project.netRecords.map(\.date)
+                + project.binaries.map(\.date)
+                + project.passwordRecords.map(\.date)
+                + project.findings.map(\.date)
+        )
     }
 
     // MARK: Work
@@ -178,15 +231,23 @@ struct Draft: Equatable {
         (host, exchange, pocket) = (site.host, nil, .web)
         if site.requests == 0 { write("https://\(site.host)/") }
     }
+    func openInWeb(_ address: String) {
+        (host, exchange, pocket) = (nil, nil, .web)
+        write(address)
+    }
     func write(_ address: String) { draft = Draft(address: address, headers: draft.headers) }
     func write(_ old: Exchange) { draft = Draft(method: old.method, address: old.url, headers: old.requestHeaders.text, body: old.requestBody) }
+    func writeNet(_ old: NetRecord) {
+        netDraft = NetDraft(kind: old.kind == .capture ? .tcp : old.kind, target: old.title, extraPorts: "", payload: "")
+    }
 
     func send() async {
         guard let project, !isSending else { return }
         (isSending, problem) = (true, nil)
         defer { isSending = false }
         do {
-            let new = try await Client.send(method: draft.method, address: draft.address, headers: Header.parse(draft.headers), body: draft.body, scope: project.scope)
+            let ready = try draft.filled(with: project.variables)
+            let new = try await Client.send(method: ready.method, address: ready.address, headers: Header.parse(ready.headers), body: ready.body, scope: project.scope)
             // Another project may be open by the time the answer comes.
             guard self.project?.id == project.id else { return }
             past = nil
@@ -196,14 +257,50 @@ struct Draft: Equatable {
         } catch { problem = error.localizedDescription }
     }
 
+    /// What the browser did, unless another project was opened in the meantime.
+    func keep(_ exchange: Exchange, in id: UUID) {
+        guard project?.id == id else { return }
+        change { $0.exchanges.append(exchange) }
+    }
+
+    /// Asks each known site for the addresses it publishes.
+    func findPages() async {
+        guard let project, !isFinding else { return }
+        (isFinding, problem) = (true, nil)
+        defer { isFinding = false }
+        let before = Set(waiting), new = project.isExample ? [] : await Published.read(project)
+        guard self.project?.id == project.id else { return }
+        if !new.isEmpty { past = nil; change { $0.exchanges += new } }
+        if Set(waiting).subtracting(before).isEmpty { problem = project.isExample ? "The example has no real sites to ask" : "The sites in scope don't publish any new address" }
+    }
+    func setTemplate(_ text: String) { change { $0.template = text.trimmingCharacters(in: .whitespacesAndNewlines) } }
+
     func bringIn(_ data: Data) {
         guard let project else { return }
+        if let collection = Postman.read(data) {
+            return change {
+                $0.saved += collection.saved
+                if let new = collection.environment { $0.environments.append(new); $0.environment = new.id }
+            }
+        }
         do {
             let new = try Archive.read(data, scope: project.scope)
             guard !new.isEmpty else { return problem = "Nothing in that file is in scope" }
             past = nil
             change { $0.exchanges += new }
-        } catch { problem = "That is not a HAR file" }
+        } catch { problem = "That is not a HAR file, or a collection or environment of Postman" }
+    }
+
+    func saveDraft(name: String, folder: String) {
+        change { $0.saved.append(Saved(folder: folder.trimmingCharacters(in: .whitespaces), name: name.trimmingCharacters(in: .whitespaces), draft: draft)) }
+    }
+    func deleteSaved(_ id: UUID) { change { $0.saved.removeAll { $0.id == id } } }
+    func use(_ environment: UUID?) { change { $0.environment = environment } }
+    func setEnvironments(_ new: [Environment]) {
+        change { project in
+            project.environments = new
+            if !new.contains(where: { $0.id == project.environment }) { project.environment = new.first?.id }
+        }
     }
 
     func addFinding(proof: UUID? = nil) {
@@ -221,6 +318,166 @@ struct Draft: Equatable {
     func deleteFinding(_ id: UUID) {
         change { $0.findings.removeAll { $0.id == id } }
         if finding == id { finding = nil }
+    }
+
+    // MARK: Network, Binaries and Passwords
+
+    func checkNetwork() async {
+        guard let project, !isCheckingNet else { return }
+        (isCheckingNet, problem) = (true, nil)
+        defer { isCheckingNet = false }
+        do {
+            let target = try Environment.fill(netDraft.target, with: project.variables)
+            let extra = try Environment.fill(netDraft.extraPorts, with: project.variables)
+            let payload = try Environment.fill(netDraft.payload, with: project.variables)
+            let created: [NetRecord] = switch netDraft.kind {
+            case .tls: [try await NetScanner.auditTLSVersions(host: target, scope: project.scope)]
+            case .tcp: try await Net.probeTCP(host: target, extraPorts: extra, send: payload, scope: project.scope)
+            case .dns, .capture: [try await DNSWire.queryAll(host: target, scope: project.scope)]
+            }
+            guard self.project?.id == project.id, let last = created.last else { return }
+            past = nil
+            change { $0.netRecords += created }
+            if let host, host != last.host { self.host = nil }
+            netRecord = last.id
+        } catch { problem = error.localizedDescription }
+    }
+
+    func scanPorts(ports: [Int]) async {
+        guard let project, !isCheckingNet else { return }
+        (isCheckingNet, problem) = (true, nil)
+        defer { isCheckingNet = false }
+        do {
+            let target = try Environment.fill(netDraft.target, with: project.variables)
+            let open = try await NetScanner.scanPorts(host: target, ports: ports, scope: project.scope)
+            guard self.project?.id == project.id else { return }
+            if open.isEmpty {
+                problem = "No open ports responded in that profile on \(target)"
+                return
+            }
+            past = nil
+            change { $0.netRecords += open }
+            netRecord = open.first?.id
+        } catch { problem = error.localizedDescription }
+    }
+
+    func saveNetRecord(_ record: NetRecord) {
+        guard project != nil else { return }
+        past = nil
+        change { $0.netRecords.append(record) }
+        netRecord = record.id
+        problem = nil
+    }
+
+    func useBearerToken(_ token: String) {
+        var lines = Header.parse(draft.headers).filter { $0.name.caseInsensitiveCompare("Authorization") != .orderedSame }
+        lines.append(Header(name: "Authorization", value: "Bearer \(token)"))
+        draft.headers = lines.text
+        pocket = .web
+    }
+
+    func bringInCapture(_ data: Data) {
+        guard let project else { return }
+        do {
+            let imported = try Pcap.read(data, scope: project.scope)
+            past = nil
+            change { $0.netRecords += imported }
+            netRecord = imported.last?.id
+            problem = nil
+        } catch { problem = error.localizedDescription }
+    }
+
+    func deleteNetRecord(_ id: UUID) {
+        change { $0.netRecords.removeAll { $0.id == id } }
+        if netRecord == id { netRecord = nil }
+    }
+
+    func inspectBinary(at url: URL) async {
+        guard let project, !isInspectingBinary else { return }
+        (isInspectingBinary, problem) = (true, nil)
+        defer { isInspectingBinary = false }
+        let isOpen = url.startAccessingSecurityScopedResource()
+        defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let record = try await BinaryAnalyzer.inspect(at: url, scope: project.scope)
+            guard self.project?.id == project.id else { return }
+            past = nil
+            change { $0.binaries.append(record) }
+            binary = record.id
+        } catch { problem = error.localizedDescription }
+    }
+
+    func inspectBinary(name: String, data: Data) {
+        guard let project else { return }
+        do {
+            let record = try BinaryAnalyzer.inspect(name: name, data: data, scope: project.scope)
+            past = nil
+            change { $0.binaries.append(record) }
+            binary = record.id
+            problem = nil
+        } catch { problem = error.localizedDescription }
+    }
+
+    func deleteBinary(_ id: UUID) {
+        change { $0.binaries.removeAll { $0.id == id } }
+        if binary == id { binary = binaries.first?.id }
+    }
+
+    func savePasswordAudit(_ record: PasswordRecord) {
+        past = nil
+        change { $0.passwordRecords.append(record) }
+        passwordRecord = record.id
+        problem = nil
+    }
+
+    func scanWebAuth() {
+        guard project != nil else { return }
+        let scanned = Passwords.fromExchanges(exchanges)
+        let existingTitles = Set(project?.passwordRecords.map(\.title) ?? [])
+        let fresh = scanned.filter { !existingTitles.contains($0.title) }
+        guard !fresh.isEmpty else {
+            if scanned.isEmpty { problem = "No Set-Cookie or Authorization headers in the Web requests yet" }
+            return
+        }
+        past = nil
+        change { $0.passwordRecords += fresh }
+        passwordRecord = fresh.last?.id
+        problem = nil
+    }
+
+    func deletePasswordRecord(_ id: UUID) {
+        change { $0.passwordRecords.removeAll { $0.id == id } }
+        if passwordRecord == id { passwordRecord = passwordRecords.first?.id }
+    }
+
+    func proofItem(_ id: UUID) -> ProofItem? {
+        guard let project else { return nil }
+        if let ex = project.exchanges.first(where: { $0.id == id }) {
+            return ProofItem(id: id, symbol: "bookmark.fill", title: "\(ex.method) \(ex.host)\(ex.path)")
+        }
+        if let net = project.netRecords.first(where: { $0.id == id }) {
+            return ProofItem(id: id, symbol: Pocket.network.symbol, title: "\(net.kind.label) \(net.title)")
+        }
+        if let bin = project.binaries.first(where: { $0.id == id }) {
+            return ProofItem(id: id, symbol: Pocket.binaries.symbol, title: "\(bin.name) (\(bin.format.rawValue))")
+        }
+        if let auth = project.passwordRecords.first(where: { $0.id == id }) {
+            return ProofItem(id: id, symbol: Pocket.passwords.symbol, title: auth.title)
+        }
+        return nil
+    }
+
+    func openProof(_ id: UUID) {
+        guard let project else { return }
+        if project.exchanges.contains(where: { $0.id == id }) {
+            (host, exchange, pocket) = (nil, id, .web)
+        } else if project.netRecords.contains(where: { $0.id == id }) {
+            (host, netRecord, pocket) = (nil, id, .network)
+        } else if project.binaries.contains(where: { $0.id == id }) {
+            (binary, pocket) = (id, .binaries)
+        } else if project.passwordRecords.contains(where: { $0.id == id }) {
+            (passwordRecord, pocket) = (id, .passwords)
+        }
     }
 
     func move(_ pocket: Pocket, to index: Int) {

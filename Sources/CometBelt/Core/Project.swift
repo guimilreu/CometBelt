@@ -51,7 +51,9 @@ nonisolated struct Finding: Codable, Identifiable, Equatable, Sendable {
     var date = Date()
     var title = ""
     var severity = Severity.medium
+    /// What happens. The other three are why it matters, how to see it, and how to fix it.
     var notes = ""
+    var steps = "", impact = "", fix = ""
     var proofs: [UUID] = []
     var readyAt: Date?
 
@@ -64,9 +66,48 @@ nonisolated struct Project: Codable, Identifiable, Equatable, Sendable {
     var name: String
     var scope: Scope
     var exchanges: [Exchange] = []
+    var netRecords: [NetRecord] = []
+    var binaries: [BinaryRecord] = []
+    var passwordRecords: [PasswordRecord] = []
     var findings: [Finding] = []
     /// The example lives only in memory.
     var isExample = false
+    var environments: [Environment] = []
+    /// The environment in use.
+    var environment: UUID?
+    var saved: [Saved] = []
+    /// How the program wants its reports. Empty for the form of CometBelt.
+    var template = ""
+
+    var variables: [Variable] { environments.first { $0.id == environment }?.variables ?? [] }
+}
+
+// Projects written by an older version don't have the newer parts.
+nonisolated extension Project {
+    init(from decoder: any Swift.Decoder) throws {
+        let file = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try file.decode(UUID.self, forKey: .id), created: try file.decode(Date.self, forKey: .created), name: try file.decode(String.self, forKey: .name), scope: try file.decode(Scope.self, forKey: .scope),
+            exchanges: try file.decodeIfPresent([Exchange].self, forKey: .exchanges) ?? [],
+            netRecords: try file.decodeIfPresent([NetRecord].self, forKey: .netRecords) ?? [],
+            binaries: try file.decodeIfPresent([BinaryRecord].self, forKey: .binaries) ?? [],
+            passwordRecords: try file.decodeIfPresent([PasswordRecord].self, forKey: .passwordRecords) ?? [],
+            findings: try file.decodeIfPresent([Finding].self, forKey: .findings) ?? [],
+            isExample: try file.decodeIfPresent(Bool.self, forKey: .isExample) ?? false,
+            environments: try file.decodeIfPresent([Environment].self, forKey: .environments) ?? [], environment: try file.decodeIfPresent(UUID.self, forKey: .environment), saved: try file.decodeIfPresent([Saved].self, forKey: .saved) ?? [],
+            template: try file.decodeIfPresent(String.self, forKey: .template) ?? ""
+        )
+    }
+}
+nonisolated extension Finding {
+    init(from decoder: any Swift.Decoder) throws {
+        let file = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { try file.decodeIfPresent(String.self, forKey: key) ?? "" }
+        self.init(
+            id: try file.decode(UUID.self, forKey: .id), date: try file.decode(Date.self, forKey: .date), title: try text(.title), severity: try file.decode(Severity.self, forKey: .severity),
+            notes: try text(.notes), steps: try text(.steps), impact: try text(.impact), fix: try text(.fix), proofs: try file.decode([UUID].self, forKey: .proofs), readyAt: try file.decodeIfPresent(Date.self, forKey: .readyAt)
+        )
+    }
 }
 
 /// What the rules of a program let you test. Nothing is sent anywhere else.

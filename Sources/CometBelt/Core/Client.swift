@@ -69,6 +69,7 @@ nonisolated enum Links {
         if (headers.value("Content-Type") ?? "").lowercased().contains("html") {
             found += text.matches(of: /(?i)\b(?:href|src|action)\s*=\s*["']([^"'<>]+)["']/).map { String($0.1).replacingOccurrences(of: "&amp;", with: "&") }
         }
+        found += Published.addresses(in: text, from: page)
         var seen = Set<String>()
         return found.compactMap { link in
             guard let url = URL(string: link.trimmingCharacters(in: .whitespaces), relativeTo: page)?.absoluteURL, scope.contains(url) else { return nil }
