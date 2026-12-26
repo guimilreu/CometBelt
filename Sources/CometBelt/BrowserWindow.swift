@@ -60,7 +60,6 @@ struct ConsoleLine: Identifiable, Equatable {
                 saveSockets()
             }
         }
-        cdp.post("Target.setDiscoverTargets", ["discover": true])
         cdp.post("Target.setAutoAttach", ["autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true])
     }
 
@@ -80,13 +79,14 @@ struct ConsoleLine: Identifiable, Equatable {
     }
     func reload() { if let tab { cdp.post("Page.reload", session: tab.session) } }
 
-    /// Runs a script in the page that is chosen, and gives back what it returns. Only in scope.
-    func evaluate(_ source: String, in given: BrowserTab? = nil) async throws -> JSON {
+    /// Runs a script in the page that is chosen, waits for a promise, and gives back what it returns. Only in scope.
+    /// As in a console, names can be declared again and await is free, but a promise is not waited for.
+    func evaluate(_ source: String, in given: BrowserTab? = nil, asConsole: Bool = false) async throws -> JSON {
         guard let tab = given ?? tab else { throw CDP.Failure.closed }
         // The page may have moved since the last thing it told, so it is asked again.
         let address = try await cdp.call("Page.getFrameTree", session: tab.session)["frameTree"]["frame"]["url"].string ?? ""
         guard isInScope(address) else { throw SendError.outOfScope(URL(string: address)?.host() ?? address) }
-        let result = try await cdp.call("Runtime.evaluate", ["expression": .text(source), "returnByValue": true, "awaitPromise": true, "userGesture": true, "replMode": true, "allowUnsafeEvalBlockedByCSP": true], session: tab.session)
+        let result = try await cdp.call("Runtime.evaluate", ["expression": .text(source), "returnByValue": true, "awaitPromise": true, "userGesture": true, "replMode": .bool(asConsole), "allowUnsafeEvalBlockedByCSP": true], session: tab.session)
         if !result["exceptionDetails"].isNull {
             throw CDP.Failure.refused(result["exceptionDetails"]["exception"]["description"].string ?? result["exceptionDetails"]["text"].string ?? "the script failed")
         }
@@ -96,7 +96,7 @@ struct ConsoleLine: Identifiable, Equatable {
     func run(_ source: String) async {
         write(.input, source)
         do {
-            let value = try await evaluate(source)
+            let value = try await evaluate(source, asConsole: true)
             write(.output, value.string ?? value.written)
         } catch { write(.error, error.localizedDescription) }
     }
@@ -121,7 +121,7 @@ struct ConsoleLine: Identifiable, Equatable {
         guard ["page", "iframe", "worker", "shared_worker", "service_worker"].contains(kind) else { return cdp.post("Runtime.runIfWaitingForDebugger", session: session) }
         places[session] = kind == "page" ? target : parent.flatMap { places[$0] } ?? ""
         if kind == "page" {
-            tabs.append(BrowserTab(id: target, session: session, title: params["targetInfo"]["title"].string ?? "", address: params["targetInfo"]["url"].string ?? ""))
+            tabs.append(BrowserTab(id: target, session: session, address: params["targetInfo"]["url"].string ?? ""))
             chosen = target
         }
         if kind == "page" || kind == "iframe" {
@@ -182,13 +182,10 @@ struct ConsoleLine: Identifiable, Equatable {
         switch event.method {
         case "Target.attachedToTarget": attach(params, from: event.session)
         case "Target.detachedFromTarget": if let gone = params["sessionId"].string { detach(gone, params["targetId"].string) }
-        case "Target.targetInfoChanged":
-            if let index = tabs.firstIndex(where: { $0.id == params["targetInfo"]["targetId"].string }) {
-                (tabs[index].title, tabs[index].address) = (params["targetInfo"]["title"].string ?? "", params["targetInfo"]["url"].string ?? "")
-            }
+        case "Page.domContentEventFired", "Page.loadEventFired": Task { await name(session) }
         case "Page.frameNavigated":
             let frame = params["frame"]
-            if frame["parentId"].isNull, kinds[session] == "page", let index = tabs.firstIndex(where: { $0.session == session }) { tabs[index].address = frame["url"].string ?? "" }
+            if frame["parentId"].isNull, kinds[session] == "page", let index = tabs.firstIndex(where: { $0.session == session }) { (tabs[index].title, tabs[index].address) = ("", frame["url"].string ?? "") }
         case "Fetch.requestPaused": Task { await decide(params, session) }
         case "Network.requestWillBeSent": traffic[session, default: Traffic()].willSend(params)
         case "Network.requestWillBeSentExtraInfo": traffic[session, default: Traffic()].sent(params)
@@ -215,6 +212,11 @@ struct ConsoleLine: Identifiable, Equatable {
         case _ where event.method.hasPrefix("Network.webSocket"): socket(event.method, params, session)
         default: break
         }
+    }
+    /// The name of a page is only read in scope. The others show their address.
+    private func name(_ session: String) async {
+        guard let tab = tabs.first(where: { $0.session == session }), let title = try? await evaluate("document.title", in: tab).string else { return }
+        if let index = tabs.firstIndex(where: { $0.session == session }) { tabs[index].title = title }
     }
     private func write(_ kind: ConsoleLine.Kind, _ text: String) {
         if console.count >= 500 { console.removeFirst(100) }
@@ -258,7 +260,7 @@ struct ConsoleLine: Identifiable, Equatable {
     }
 
     private func decideRequest(_ params: JSON, _ session: String, _ id: String, _ address: String, _ network: String?, _ type: String, _ pass: () -> Void) async {
-        let rules = chrome.rules(of: project).filter { $0.matches(address, .request) }, isHeld = chrome.holdsRequests && !Traffic.skipped.contains(type)
+        let rules = chrome.rules(of: project).filter { $0.matches(address, .request) }, isHeld = chrome.holdsRequests && Self.isWorthHolding(address, type)
         guard !rules.isEmpty || isHeld else { return pass() }
         var body = Data((params["request"]["postData"].string ?? "").utf8)
         let pieces = params["request"]["postDataEntries"].list.compactMap { $0["bytes"].string.flatMap { Data(base64Encoded: $0) } }
@@ -279,11 +281,12 @@ struct ConsoleLine: Identifiable, Equatable {
         if parcel.body != original.body { message["postData"] = .text(parcel.body.base64EncodedString()) }
         do { try await cdp.call("Fetch.continueRequest", .object(message), session: session) } catch { chrome.report(error.localizedDescription); pass() }
     }
+    private static func isWorthHolding(_ address: String, _ type: String) -> Bool { !Traffic.skipped.contains(type) && URL(string: address)?.path() != "/favicon.ico" }
     private static func dropped(_ parcel: Parcel) -> Parcel { var parcel = parcel; parcel.isBlocked = true; return parcel }
 
     private func decideAnswer(_ params: JSON, _ session: String, _ id: String, _ address: String, _ network: String?, _ type: String, _ pass: () -> Void) async {
         let rules = chrome.rules(of: project).filter { $0.matches(address, .answer) }
-        let isHeld = chrome.holdsAnswers && !Traffic.skipped.contains(type)
+        let isHeld = chrome.holdsAnswers && Self.isWorthHolding(address, type)
         let headers = params["responseHeaders"].headers, status = params["responseStatusCode"].int ?? 200
         // An answer that never ends can't be read first.
         let isEndless = headers.value("Content-Type")?.lowercased().hasPrefix("text/event-stream") == true
