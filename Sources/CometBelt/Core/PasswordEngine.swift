@@ -721,9 +721,9 @@ nonisolated enum CrackEngine {
                 } else if let m = s.firstMatch(of: #/^pbkdf2_sha256\$(\d+)\$([^$]+)\$([A-Za-z0-9+/=]+)$/#),
                           let it = Int(m.1), let exp = Data(base64Encoded: String(m.3)) {
                     pb.append((t, it, Data(String(m.2).utf8), exp))
-                } else if s.count == 41, s.hasPrefix("*"), let d = HexSearcher.parseHex(String(s.dropFirst())).map(Data.init) {
+                } else if s.count == 41, s.hasPrefix("*"), let d = HexSearcher.parseHex(String(s.dropFirst())).map { Data($0) } {
                     my[d, default: []].append(t)
-                } else if let d = HexSearcher.parseHex(s).map(Data.init) {
+                } else if let d = HexSearcher.parseHex(s).map { Data($0) } {
                     switch d.count {
                     case 16: h16[d, default: []].append(t)
                     case 20: h20[d, default: []].append(t)
