@@ -184,6 +184,21 @@ final class Bench {
         await bench.close()
     }
 
+    @Test func scriptsChangedInAHurryDontStay() async throws {
+        let site = try await Site { _, _ in Site.page("<p>page</p>") }
+        let bench = Bench(), hunt = bench.hunt
+        defer { site.listener.cancel() }
+        let window = try await bench.open(at: site.address + "/")
+        for number in 1...5 {
+            hunt.change { $0.snippets = [Snippet(source: "(window.ran ??= []).push(\(number))")] }
+            hunt.chrome.refresh()
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        try await window.go(to: site.address + "/again")
+        #expect(try await window.evaluate("window.ran") == [5])
+        await bench.close()
+    }
+
     @Test func patternsTakeStars() {
         #expect(Rule.matches("", "https://a.b/") && Rule.matches("*/x*", "https://a.b/x?1") && Rule.matches("https://a.b/*.js", "https://a.b/c/d.js"))
         #expect(!Rule.matches("https://a.b/", "https://a.b/c") && !Rule.matches("*.js", "https://a.b/c.json") && !Rule.matches("ab*ba", "aba"))

@@ -45,6 +45,8 @@ struct ConsoleLine: Identifiable, Equatable {
     @ObservationIgnored private var sockets: [String: Exchange] = [:]
     @ObservationIgnored private var changed: Set<String> = []
     @ObservationIgnored private var installed: [String: [String: String]] = [:]
+    /// How many times the scripts were installed in each conversation.
+    @ObservationIgnored private var turns: [String: Int] = [:]
 
     init(_ account: Account, project: UUID, engine: Engine, profile: URL, isHeadless: Bool, chrome: Chrome) throws {
         (self.account, self.project, self.chrome) = (account, project, chrome)
@@ -143,7 +145,7 @@ struct ConsoleLine: Identifiable, Equatable {
         if let target = target ?? places[session] { targets.remove(target) }
         if kinds[session] == "page" { let tab = places[session]; tabs.removeAll { $0.id == tab }; scripts.removeAll { $0.tab == tab } }
         scripts.removeAll { $0.session == session }
-        (traffic[session], places[session], kinds[session], origins[session], installed[session]) = (nil, nil, nil, nil, nil)
+        (traffic[session], places[session], kinds[session], origins[session], installed[session], turns[session]) = (nil, nil, nil, nil, nil, nil)
     }
 
     private func intercept(_ session: String) {
@@ -154,11 +156,17 @@ struct ConsoleLine: Identifiable, Equatable {
     private func install(in session: String) {
         installed[session, default: [:]].values.forEach { cdp.post("Page.removeScriptToEvaluateOnNewDocument", ["identifier": .text($0)], session: session) }
         installed[session] = [:]
+        turns[session, default: 0] += 1
         for (key, probe) in chrome.probes { put(key, probe, in: session) }
         for snippet in chrome.snippets(of: project) where snippet.isOn { put(snippet.id.uuidString, scope.guarding(snippet.source), in: session) }
     }
     private func put(_ key: String, _ source: String, in session: String) {
-        Task { installed[session]?[key] = try? await cdp.call("Page.addScriptToEvaluateOnNewDocument", ["source": .text(source)], session: session)["identifier"].string }
+        let turn = turns[session]
+        Task {
+            guard let id = try? await cdp.call("Page.addScriptToEvaluateOnNewDocument", ["source": .text(source)], session: session)["identifier"].string else { return }
+            // Another installation may have begun before this answer, and it could not remove what had no name yet.
+            if turns[session] == turn { installed[session]?[key] = id } else { cdp.post("Page.removeScriptToEvaluateOnNewDocument", ["identifier": .text(id)], session: session) }
+        }
     }
     private func put(_ key: String, _ probe: Chrome.Probe, in session: String) {
         cdp.post("Runtime.addBinding", ["name": .text(Chrome.binding(key))], session: session)
