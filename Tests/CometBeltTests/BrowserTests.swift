@@ -126,7 +126,7 @@ final class Bench {
         chrome.edit(try #require(chrome.held.first).id) { $0.draft.address = site.address + "/b"; $0.draft.body = "longer" }
         chrome.decide(chrome.held[0].id, sends: true)
         #expect(try await changed == "from /b")
-        #expect(site.requests.last?.hasPrefix("POST /b") == true && site.requests.last?.hasSuffix("longer") == true)
+        #expect(site.requests.contains { $0.hasPrefix("POST /b") && $0.hasSuffix("longer") } && !site.requests.contains { $0.hasPrefix("POST /a") })
         async let away = window.evaluate("fetch('/a').then(() => 'sent', () => 'stopped')")
         await Bench.wait { !chrome.held.isEmpty }
         chrome.edit(try #require(chrome.held.first).id) { $0.draft.address = "http://localhost:\(site.listener.port!.rawValue)/" }
