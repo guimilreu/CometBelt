@@ -199,6 +199,39 @@ final class Bench {
         await bench.close()
     }
 
+    @Test func aWorkerIsHeardOnceAndTheAppLeavesNoScripts() async throws {
+        let site = try await Site { _, path in
+            path == "/worker.js"
+                ? Site.page("onmessage = (event) => event.waitUntil(fetch('/from-worker').then((answer) => answer.text()).then((text) => event.source.postMessage(text)))", type: "text/javascript")
+                : Site.page(path == "/from-worker" ? "done" : """
+                <script>
+                  const ready = navigator.serviceWorker.register("/worker.js").then(() => navigator.serviceWorker.ready);
+                  window.ask = async () => { const { active } = await ready; const answer = new Promise((done) => navigator.serviceWorker.onmessage = (event) => done(event.data)); active.postMessage(1); return answer; };
+                </script>
+                """)
+        }
+        let bench = Bench(), hunt = bench.hunt
+        defer { site.listener.cancel() }
+        hunt.chrome.setProbe("test", "send(1)")
+        let window = try await bench.open(at: site.address + "/")
+        #expect(try await window.evaluate("ask()") == "done")
+        // Each new page tells again about the worker that is already known.
+        for number in 2...3 {
+            try await window.cdp.call("Target.createTarget", ["url": .text(site.address + "/\(number)")])
+            await Bench.wait { window.tabs.count == number && window.tab?.address == site.address + "/\(number)" }
+            #expect(try await window.evaluate("ask()") == "done")
+        }
+        await Bench.wait { hunt.exchanges.count { $0.path == "/from-worker" } >= 3 }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(site.requests.count { $0.hasPrefix("GET /from-worker") } == 3)
+        #expect(hunt.exchanges.count { $0.path == "/from-worker" } == 3)
+        #expect(window.scripts.count { $0.address.hasSuffix("/worker.js") } == 1)
+        // The page has one script, and what the app runs in it is not one more.
+        let tab = try #require(window.tab)
+        #expect(window.scripts.filter { $0.tab == tab.id && !$0.address.hasSuffix("/worker.js") }.map(\.address) == [tab.address])
+        await bench.close()
+    }
+
     @Test func patternsTakeStars() {
         #expect(Rule.matches("", "https://a.b/") && Rule.matches("*/x*", "https://a.b/x?1") && Rule.matches("https://a.b/*.js", "https://a.b/c/d.js"))
         #expect(!Rule.matches("https://a.b/", "https://a.b/c") && !Rule.matches("*.js", "https://a.b/c.json") && !Rule.matches("ab*ba", "aba"))

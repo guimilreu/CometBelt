@@ -36,7 +36,8 @@ struct ConsoleLine: Identifiable, Equatable {
     @ObservationIgnored let cdp: CDP
     @ObservationIgnored private let chrome: Chrome
     @ObservationIgnored private var traffic: [String: Traffic] = [:]
-    @ObservationIgnored private var targets: Set<String> = []
+    /// The one conversation kept with each page or worker.
+    @ObservationIgnored private var targets: [String: String] = [:]
     /// The page each conversation belongs to, and what it is with.
     @ObservationIgnored private var places: [String: String] = [:]
     @ObservationIgnored private var kinds: [String: String] = [:]
@@ -88,7 +89,7 @@ struct ConsoleLine: Identifiable, Equatable {
         // The page may have moved since the last thing it told, so it is asked again.
         let address = try await cdp.call("Page.getFrameTree", session: tab.session)["frameTree"]["frame"]["url"].string ?? ""
         guard isInScope(address) else { throw SendError.outOfScope(URL(string: address)?.host() ?? address) }
-        let result = try await cdp.call("Runtime.evaluate", ["expression": .text(source + "\n//# sourceURL=cometbelt"), "returnByValue": true, "awaitPromise": true, "userGesture": true, "replMode": .bool(asConsole), "allowUnsafeEvalBlockedByCSP": true], session: tab.session)
+        let result = try await cdp.call("Runtime.evaluate", ["expression": .text(source + CDP.mark), "returnByValue": true, "awaitPromise": true, "userGesture": true, "replMode": .bool(asConsole), "allowUnsafeEvalBlockedByCSP": true], session: tab.session)
         if !result["exceptionDetails"].isNull {
             throw CDP.Failure.refused(result["exceptionDetails"]["exception"]["description"].string ?? result["exceptionDetails"]["text"].string ?? "the script failed")
         }
@@ -117,8 +118,9 @@ struct ConsoleLine: Identifiable, Equatable {
 
     private func attach(_ params: JSON, from parent: String?) {
         guard let session = params["sessionId"].string, let target = params["targetInfo"]["targetId"].string, let kind = params["targetInfo"]["type"].string else { return }
-        // Both the browser and a page tell about the same worker.
-        guard targets.insert(target).inserted else { return cdp.post("Target.detachFromTarget", ["sessionId": .text(session)], session: parent) }
+        // The browser and each page tell about the same worker. The extra conversation ends where it began, or the worker would wait for it.
+        guard targets[target] == nil else { return cdp.post("Target.detachFromTarget", ["sessionId": .text(session)], session: parent) }
+        targets[target] = session
         kinds[session] = kind
         guard ["page", "iframe", "worker", "shared_worker", "service_worker"].contains(kind) else { return cdp.post("Runtime.runIfWaitingForDebugger", session: session) }
         places[session] = kind == "page" ? target : parent.flatMap { places[$0] } ?? ""
@@ -141,8 +143,10 @@ struct ConsoleLine: Identifiable, Equatable {
         cdp.post("Target.setAutoAttach", ["autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true], session: session)
         cdp.post("Runtime.runIfWaitingForDebugger", session: session)
     }
-    private func detach(_ session: String, _ target: String?) {
-        if let target = target ?? places[session] { targets.remove(target) }
+    private func detach(_ session: String) {
+        // The end of an extra conversation says nothing about the one that was kept.
+        guard let target = targets.first(where: { $0.value == session })?.key else { return }
+        targets[target] = nil
         if kinds[session] == "page" { let tab = places[session]; tabs.removeAll { $0.id == tab }; scripts.removeAll { $0.tab == tab } }
         scripts.removeAll { $0.session == session }
         (traffic[session], places[session], kinds[session], origins[session], installed[session], turns[session]) = (nil, nil, nil, nil, nil, nil)
@@ -163,7 +167,7 @@ struct ConsoleLine: Identifiable, Equatable {
     private func put(_ key: String, _ source: String, in session: String) {
         let turn = turns[session]
         Task {
-            guard let id = try? await cdp.call("Page.addScriptToEvaluateOnNewDocument", ["source": .text(source)], session: session)["identifier"].string else { return }
+            guard let id = try? await cdp.call("Page.addScriptToEvaluateOnNewDocument", ["source": .text(source + CDP.mark)], session: session)["identifier"].string else { return }
             // Another installation may have begun before this answer, and it could not remove what had no name yet.
             if turns[session] == turn { installed[session]?[key] = id } else { cdp.post("Page.removeScriptToEvaluateOnNewDocument", ["identifier": .text(id)], session: session) }
         }
@@ -189,7 +193,7 @@ struct ConsoleLine: Identifiable, Equatable {
         chrome.tell(event, self)
         switch event.method {
         case "Target.attachedToTarget": attach(params, from: event.session)
-        case "Target.detachedFromTarget": if let gone = params["sessionId"].string { detach(gone, params["targetId"].string) }
+        case "Target.detachedFromTarget": if let gone = params["sessionId"].string { detach(gone) }
         case "Page.domContentEventFired", "Page.loadEventFired": Task { await name(session) }
         case "Page.frameNavigated":
             let frame = params["frame"]

@@ -16,6 +16,8 @@ nonisolated struct Engine: Equatable, Sendable {
 
 /// The DevTools protocol with a browser this app opened. It goes through a pipe, so nothing else on the Mac can listen or take part.
 nonisolated final class CDP: Sendable {
+    /// Goes at the end of each script of this app, so it isn't listed with those of the page.
+    static let mark = "\n//# sourceURL=cometbelt\n"
     struct Event: Sendable { let method: String, params: JSON, session: String? }
     enum Failure: LocalizedError, Equatable {
         case notOpened(Int32), closed, refused(String), late(String)
