@@ -88,7 +88,7 @@ struct ConsoleLine: Identifiable, Equatable {
         // The page may have moved since the last thing it told, so it is asked again.
         let address = try await cdp.call("Page.getFrameTree", session: tab.session)["frameTree"]["frame"]["url"].string ?? ""
         guard isInScope(address) else { throw SendError.outOfScope(URL(string: address)?.host() ?? address) }
-        let result = try await cdp.call("Runtime.evaluate", ["expression": .text(source), "returnByValue": true, "awaitPromise": true, "userGesture": true, "replMode": .bool(asConsole), "allowUnsafeEvalBlockedByCSP": true], session: tab.session)
+        let result = try await cdp.call("Runtime.evaluate", ["expression": .text(source + "\n//# sourceURL=cometbelt"), "returnByValue": true, "awaitPromise": true, "userGesture": true, "replMode": .bool(asConsole), "allowUnsafeEvalBlockedByCSP": true], session: tab.session)
         if !result["exceptionDetails"].isNull {
             throw CDP.Failure.refused(result["exceptionDetails"]["exception"]["description"].string ?? result["exceptionDetails"]["text"].string ?? "the script failed")
         }
