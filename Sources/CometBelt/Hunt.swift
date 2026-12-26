@@ -55,6 +55,8 @@ struct ProofItem: Identifiable, Equatable {
     var binary: UUID?
     var passwordRecord: UUID?
     var finding: UUID?
+    /// The recording that was asked for from another pocket, until it shows.
+    var recording: UUID?
     var draft = Draft()
     var netDraft = NetDraft()
     var decoding = ""
@@ -90,7 +92,7 @@ struct ProofItem: Identifiable, Equatable {
         flush()
         chrome.quit()
         project = new
-        (past, host, exchange, netRecord, binary, passwordRecord, finding, problem) = (nil, nil, nil, nil, nil, nil, nil, nil)
+        (past, host, exchange, netRecord, binary, passwordRecord, finding, recording, problem) = (nil, nil, nil, nil, nil, nil, nil, nil, nil)
         let firstHost = new.scope.allowed.first.map { $0.hasPrefix("*.") ? String($0.dropFirst(2)) : $0 }
         draft = Draft(address: firstHost.map { "https://\($0)/" } ?? "")
         netDraft = NetDraft(target: firstHost ?? "")
@@ -300,7 +302,7 @@ struct ProofItem: Identifiable, Equatable {
 
     func bringIn(_ data: Data) {
         guard let project else { return }
-        if let collection = Postman.read(data) {
+        if let collection = Postman.read(data) ?? Schema.read(data, base: apiAddress) {
             return change {
                 $0.saved += collection.saved
                 if let new = collection.environment { $0.environments.append(new); $0.environment = new.id }
@@ -311,7 +313,13 @@ struct ProofItem: Identifiable, Equatable {
             guard !new.isEmpty else { return problem = "Nothing in that file is in scope" }
             past = nil
             change { $0.exchanges += new }
-        } catch { problem = "That is not a HAR file, or a collection or environment of Postman" }
+        } catch { problem = "That is not a HAR file, a collection or environment of Postman, or an OpenAPI or GraphQL schema in JSON" }
+    }
+    /// Where an API is likely to be, for a schema that doesn't say it. A GraphQL one never does.
+    private var apiAddress: String {
+        let known = exchanges.last { $0.path.lowercased().contains("graphql") }?.url
+        if let known, let parts = URLComponents(string: known), let host = parts.host { return "\(parts.scheme ?? "https")://\(host)\(parts.port.map { ":\($0)" } ?? "")\(parts.path)" }
+        return (firstAddress ?? "https://example.com/") + "graphql"
     }
 
     func saveDraft(name: String, folder: String) {
@@ -337,6 +345,10 @@ struct ProofItem: Identifiable, Equatable {
     }
     func toggle(_ proof: UUID, in finding: UUID) {
         update(finding) { if let index = $0.proofs.firstIndex(of: proof) { $0.proofs.remove(at: index) } else { $0.proofs.append(proof) } }
+    }
+    /// Puts what a tool saw in the project, so it can be proof.
+    func keep(_ evidence: Evidence) {
+        if project?.evidence.contains(where: { $0.id == evidence.id }) == false { add { $0.evidence.append(evidence) } }
     }
     func deleteFinding(_ id: UUID) {
         change { $0.findings.removeAll { $0.id == id } }
@@ -505,7 +517,7 @@ struct ProofItem: Identifiable, Equatable {
         } else if let one = project.evidence.first(where: { $0.id == id }) {
             pocket = one.pocket.flatMap(Pocket.init) ?? .browser
         } else if project.recordings.contains(where: { $0.id == id }) {
-            pocket = .browser
+            (recording, pocket) = (id, .browser)
         }
     }
 

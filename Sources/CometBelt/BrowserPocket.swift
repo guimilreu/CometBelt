@@ -31,5 +31,6 @@ struct BrowserPocket: View {
             }
         }
         .padding([.horizontal, .top], 14)
+        .onChange(of: hunt.recording, initial: true) { if hunt.recording != nil { tab = .record } }
     }
 }

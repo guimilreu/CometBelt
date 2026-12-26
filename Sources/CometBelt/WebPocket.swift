@@ -48,7 +48,7 @@ struct WebPocket: View {
             guard case .success(let url) = result else { return }
             let isOpen = url.startAccessingSecurityScopedResource()
             defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
-            do { let data = try Data(contentsOf: url); withAnimation(.liquid) { hunt.bringIn(data) } } catch { hunt.problem = error.localizedDescription }
+            do { let data = try Data(contentsOf: url); let before = hunt.project?.saved.count ?? 0; withAnimation(.liquid) { hunt.bringIn(data); if hunt.project?.saved.count ?? 0 > before { tab = .saved } } } catch { hunt.problem = error.localizedDescription }
         }
     }
 
@@ -76,7 +76,7 @@ struct WebPocket: View {
                 .buttonStyle(Pill(isRound: true)).help("Save this request").accessibilityLabel("Save this request")
                 .popover(isPresented: $isSaving) { SaveForm(hunt: hunt) { tab = .saved } }
             Button { isPicking = true } label: { Image(systemName: "square.and.arrow.down.fill") }
-                .buttonStyle(Pill(isRound: true)).help("Bring in a HAR file from a browser, or a collection or environment from Postman").accessibilityLabel("Bring in a file")
+                .buttonStyle(Pill(isRound: true)).help("Bring in a HAR file from a browser, a collection or environment from Postman, or an OpenAPI or GraphQL schema in JSON").accessibilityLabel("Bring in a file")
             Button(hunt.isSending ? "Sending…" : "Send", action: send).buttonStyle(Pill(tone: .hot)).disabled(hunt.isSending)
         }
     }
@@ -188,16 +188,7 @@ private struct ExchangeView: View {
             }
             CodeText(showsRequest ? exchange.requestText : exchange.responseText, color: Palette.onPanel)
             HStack(spacing: 6) {
-                Menu("Keep as proof") {
-                    Button("New finding") { withAnimation(.liquid) { hunt.addFinding(proof: exchange.id) } }
-                    if !hunt.findings.isEmpty { Divider() }
-                    ForEach(hunt.findings) { finding in
-                        Toggle(finding.name, isOn: Binding { finding.proofs.contains(exchange.id) } set: { _ in hunt.toggle(exchange.id, in: finding.id) })
-                    }
-                }
-                .menuStyle(.button)
-                .buttonStyle(Pill(tone: .hot))
-                .fixedSize()
+                KeepMenu(hunt: hunt, id: exchange.id)
                 Button("Copy as cURL") { PocketView.copy(exchange.curl) }.buttonStyle(Pill(tone: .ghost)).help("It may hold passwords and cookies")
                 Button("Edit and resend") { hunt.write(exchange); onEdit() }.buttonStyle(Pill(tone: .ghost))
             }

@@ -124,24 +124,12 @@ struct MessagesTab: View {
             Text(detail).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.65)).lineLimit(4).textSelection(.enabled)
             CodeText(text, color: Palette.onPanel)
             HStack(spacing: 6) {
-                Menu("Keep as proof") {
-                    Button("New finding") { withAnimation(.liquid) { keep(evidence); hunt.addFinding(proof: evidence.id) } }
-                    if !hunt.findings.isEmpty { Divider() }
-                    ForEach(hunt.findings) { finding in
-                        Toggle(finding.name, isOn: Binding { finding.proofs.contains(evidence.id) } set: { _ in keep(evidence); hunt.toggle(evidence.id, in: finding.id) })
-                    }
-                }
-                .menuStyle(.button)
-                .buttonStyle(Pill(tone: .hot))
-                .fixedSize()
+                KeepMenu(hunt: hunt, id: evidence.id) { hunt.keep(evidence) }
                 Button("Copy") { PocketView.copy(text) }.buttonStyle(Pill(tone: .ghost))
             }
         }
         .foregroundStyle(.white)
         .padding(20)
         .background(Palette.panel, in: .rect(cornerRadius: 30, style: .continuous))
-    }
-    private func keep(_ evidence: Evidence) {
-        if hunt.project?.evidence.contains(where: { $0.id == evidence.id }) == false { hunt.add { $0.evidence.append(evidence) } }
     }
 }

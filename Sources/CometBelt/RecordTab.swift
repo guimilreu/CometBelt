@@ -153,12 +153,12 @@ import SwiftUI
     private func picture(of tab: BrowserTab, in window: BrowserWindow) async -> Data? {
         for turn in 0..<20 {
             guard !Task.isCancelled, await isInScope(place(of: tab, in: window)) else { return nil }
-            let cover: JSON = ["expression": .text(Recording.cover(waits: turn < 19)), "allowUnsafeEvalBlockedByCSP": true]
+            let cover: JSON = ["expression": .text(Recording.cover(waits: turn < 19) + CDP.mark), "allowUnsafeEvalBlockedByCSP": true]
             guard let answer = try? await window.cdp.call("Runtime.evaluate", cover, session: tab.session, timeout: 5), answer["exceptionDetails"].isNull else { return nil }
             guard let id = answer["result"]["objectId"].string else { try? await Task.sleep(for: .milliseconds(250)); continue }
             let shot = try? await window.cdp.call("Page.captureScreenshot", ["format": "jpeg", "quality": 70], session: tab.session, timeout: 5)
             // This fails when the page that was covered is no longer there.
-            let undone = try? await window.cdp.call("Runtime.callFunctionOn", ["objectId": .text(id), "functionDeclaration": "function() { return this.restore(); }", "returnByValue": true], session: tab.session, timeout: 5)
+            let undone = try? await window.cdp.call("Runtime.callFunctionOn", ["objectId": .text(id), "functionDeclaration": .text("function() { return this.restore(); }" + CDP.mark), "returnByValue": true], session: tab.session, timeout: 5)
             window.cdp.post("Runtime.releaseObject", ["objectId": .text(id)], session: tab.session)
             guard undone?["result"]["value"].bool == true, await isInScope(place(of: tab, in: window)) else { return nil }
             return shot?["data"].string.flatMap { Data(base64Encoded: $0) }
@@ -236,7 +236,9 @@ struct RecordTab: View {
     private var recordings: [Recording] { (hunt.project?.recordings.filter { one in hunt.past.map { one.date < $0 } ?? true } ?? []).sorted { $0.date > $1.date } }
 
     var body: some View {
-        if let project = hunt.project, !project.isExample { content(Recorder.of(project.id)) } else {
+        if let project = hunt.project, !project.isExample {
+            content(Recorder.of(project.id)).onChange(of: hunt.recording, initial: true) { if let asked = hunt.recording { (chosen, hunt.recording) = (asked, nil) } }
+        } else {
             Empty(title: "Nothing to record here", text: "The sites of the example do not exist. Create a project to record what you do in its sites.")
         }
     }

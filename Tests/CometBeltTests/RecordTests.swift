@@ -136,6 +136,8 @@ import Testing
         try await Task.sleep(for: .milliseconds(150))
         try await type(window, "seen")
         await Bench.wait { steps.count == 6 && steps.allSatisfy { $0.picture != nil } }
+        // Taking the pictures runs code in the page, which is not of the page.
+        #expect(!window.scripts.contains { $0.address.isEmpty })
         try await click(window, 235)
         await Bench.wait { window.tab?.title == "Next" }
         try await Task.sleep(for: .milliseconds(1200))

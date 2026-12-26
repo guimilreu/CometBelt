@@ -7,9 +7,10 @@ nonisolated enum Report {
     }
 
     static func markdown(_ finding: Finding, in project: Project) -> String {
-        let exchangeHosts = finding.proofs.compactMap { id in project.exchanges.first { $0.id == id }?.host }
-        let netHosts = finding.proofs.compactMap { id in project.netRecords.first { $0.id == id }?.host }.filter { !$0.isEmpty }
-        let sites = Set(exchangeHosts + netHosts).sorted().joined(separator: ", ")
+        let hosts = finding.proofs.flatMap { id in
+            [project.exchanges.first { $0.id == id }?.host, project.netRecords.first { $0.id == id }?.host, project.evidence.first { $0.id == id }?.host].compactMap(\.self) + (project.recordings.first { $0.id == id }?.hosts ?? [])
+        }
+        let sites = Set(hosts).subtracting([""]).sorted().joined(separator: ", ")
         var parts = ["## \(finding.name)", (["- **Severity:** \(finding.severity.name)", "- **Found:** \(finding.date.formatted(.iso8601.year().month().day()))"] + (sites.isEmpty ? [] : ["- **Where:** \(sites)"])).joined(separator: "\n")]
         let hide = { (text: String) in Secrets.hide(text, values: project.environments.flatMap(\.variables).filter(\.isSecret).map(\.value)) }
         if !project.template.isEmpty { parts = [] }

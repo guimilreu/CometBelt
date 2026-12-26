@@ -679,14 +679,7 @@ private struct PasswordRecordInspector: View {
                 .font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.65))
             CodeText(record.reportText, color: Palette.onPanel)
             HStack(spacing: 6) {
-                Menu("Keep as proof") {
-                    Button("New finding") { withAnimation(.liquid) { hunt.addFinding(proof: record.id) } }
-                    if !hunt.findings.isEmpty { Divider() }
-                    ForEach(hunt.findings) { finding in
-                        Toggle(finding.name, isOn: Binding { finding.proofs.contains(record.id) } set: { _ in hunt.toggle(record.id, in: finding.id) })
-                    }
-                }
-                .menuStyle(.button).buttonStyle(Pill(tone: .hot)).fixedSize()
+                KeepMenu(hunt: hunt, id: record.id)
 
                 if !record.sample.isEmpty {
                     Button("Open in workbench", action: onOpen).buttonStyle(Pill(tone: .ghost))

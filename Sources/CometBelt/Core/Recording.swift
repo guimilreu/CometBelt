@@ -31,6 +31,9 @@ nonisolated struct Recording: Codable, Identifiable, Equatable, Sendable {
     var end: Date?
     var steps: [Step] = []
 
+    /// The sites that were opened.
+    var hosts: [String] { steps.filter { $0.kind == .open }.compactMap { URL(string: $0.label)?.host()?.lowercased() } }
+
     static func file(_ picture: UUID) -> String { "\(picture.uuidString).jpg" }
 
     /// What the account asked for after a step, and before the next one.
