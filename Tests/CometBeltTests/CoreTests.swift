@@ -64,6 +64,9 @@ struct CoreTests {
         hunt.toggle(evidence.id, in: finding)
         hunt.toggle(nowhere.id, in: finding)
         #expect(try place() == "- **Where:** app.a.com, b.a.com")
+        // The map counts the finding in the same sites.
+        hunt.edit(name: "Mine", allowed: "a.com app.a.com b.a.com", denied: "")
+        #expect(hunt.sites.filter { $0.findings == 1 }.map(\.host).sorted() == ["app.a.com", "b.a.com"] && hunt.sites.count == 3)
         hunt.openProof(recording.id)
         #expect(hunt.pocket == .browser && hunt.recording == recording.id)
     }

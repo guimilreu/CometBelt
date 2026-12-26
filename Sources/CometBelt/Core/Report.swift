@@ -1,5 +1,14 @@
 import Foundation
 
+nonisolated extension Project {
+    /// The sites that the proofs of a finding come from.
+    func hosts(of finding: Finding) -> Set<String> {
+        Set(finding.proofs.flatMap { id in
+            [exchanges.first { $0.id == id }?.host, netRecords.first { $0.id == id }?.host, evidence.first { $0.id == id }?.host, accessChecks.first { $0.id == id }?.host].compactMap(\.self) + (recordings.first { $0.id == id }?.hosts ?? [])
+        }).subtracting([""])
+    }
+}
+
 nonisolated enum Report {
     static func markdown(_ project: Project) -> String {
         let ready = project.findings.filter { $0.readyAt != nil }
@@ -7,10 +16,7 @@ nonisolated enum Report {
     }
 
     static func markdown(_ finding: Finding, in project: Project) -> String {
-        let hosts = finding.proofs.flatMap { id in
-            [project.exchanges.first { $0.id == id }?.host, project.netRecords.first { $0.id == id }?.host, project.evidence.first { $0.id == id }?.host].compactMap(\.self) + (project.recordings.first { $0.id == id }?.hosts ?? [])
-        }
-        let sites = Set(hosts).subtracting([""]).sorted().joined(separator: ", ")
+        let sites = project.hosts(of: finding).sorted().joined(separator: ", ")
         var parts = ["## \(finding.name)", (["- **Severity:** \(finding.severity.name)", "- **Found:** \(finding.date.formatted(.iso8601.year().month().day()))"] + (sites.isEmpty ? [] : ["- **Where:** \(sites)"])).joined(separator: "\n")]
         let hide = { (text: String) in Secrets.hide(text, values: project.environments.flatMap(\.variables).filter(\.isSecret).map(\.value)) }
         if !project.template.isEmpty { parts = [] }
@@ -46,6 +52,10 @@ nonisolated enum Report {
                 parts.append("### Proof \(number): \(auth.kind.label) audit — \(hide(auth.title))")
                 parts.append("Recorded on \(auth.date.formatted(.iso8601)) (\(auth.verdict.label)).")
                 parts.append(block(hide(auth.reportText), language: "text"))
+            } else if let check = project.accessChecks.first(where: { $0.id == id }) {
+                number += 1
+                parts.append("### Proof \(number): Access — \(check.method) \(hide(Links.clean(check.url)))")
+                parts.append(hide(check.reportText(in: project)))
             }
         }
         guard !project.template.isEmpty else { return parts.joined(separator: "\n\n") }

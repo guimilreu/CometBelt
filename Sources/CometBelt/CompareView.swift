@@ -11,6 +11,12 @@ struct CompareView: View {
     @State private var showsNoise = false
     @State private var result: Compare?
 
+    init(hunt: Hunt, first: Exchange, second: Exchange? = nil) {
+        self.hunt = hunt
+        self.first = first
+        _second = State(initialValue: second)
+    }
+
     private struct Question: Equatable { var second: UUID?, showsNoise: Bool }
 
     var body: some View {

@@ -57,6 +57,8 @@ struct ProofItem: Identifiable, Equatable {
     var finding: UUID?
     /// The recording that was asked for from another pocket, until it shows.
     var recording: UUID?
+    /// The access check asked for from another pocket, until it shows.
+    var accessCheck: UUID?
     var draft = Draft()
     var netDraft = NetDraft()
     var decoding = ""
@@ -92,7 +94,7 @@ struct ProofItem: Identifiable, Equatable {
         flush()
         chrome.quit()
         project = new
-        (past, host, exchange, netRecord, binary, passwordRecord, finding, recording, problem) = (nil, nil, nil, nil, nil, nil, nil, nil, nil)
+        (past, host, exchange, netRecord, binary, passwordRecord, finding, recording, accessCheck, problem) = (nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
         let firstHost = new.scope.allowed.first.map { $0.hasPrefix("*.") ? String($0.dropFirst(2)) : $0 }
         draft = Draft(address: firstHost.map { "https://\($0)/" } ?? "")
         netDraft = NetDraft(target: firstHost ?? "")
@@ -165,6 +167,7 @@ struct ProofItem: Identifiable, Equatable {
         if let binary, !binaries.contains(where: { $0.id == binary }) { self.binary = nil }
         if let passwordRecord, !passwordRecords.contains(where: { $0.id == passwordRecord }) { self.passwordRecord = nil }
         if let finding, !findings.contains(where: { $0.id == finding }) { self.finding = nil }
+        if let accessCheck, !accessChecks.contains(where: { $0.id == accessCheck }) { self.accessCheck = nil }
     }
     private func has(_ date: Date) -> Bool { past.map { date < $0 } ?? true }
 
@@ -177,6 +180,7 @@ struct ProofItem: Identifiable, Equatable {
     var binaries: [BinaryRecord] { (project?.binaries.filter { has($0.date) } ?? []).sorted { $0.date > $1.date } }
     var passwordRecords: [PasswordRecord] { (project?.passwordRecords.filter { has($0.date) } ?? []).sorted { $0.date > $1.date } }
     var findings: [Finding] { project?.findings.filter { has($0.date) } ?? [] }
+    var accessChecks: [AccessCheck] { (project?.accessChecks.filter { has($0.date) } ?? []).sorted { $0.date > $1.date } }
     func isReady(_ finding: Finding) -> Bool { finding.readyAt.map(has) ?? false }
 
     /// Addresses that a page points to and nobody opened.
@@ -193,12 +197,11 @@ struct ProofItem: Identifiable, Equatable {
         let checks = Dictionary(grouping: netRecords.filter { !$0.host.isEmpty }, by: \.host)
         let waiting = Dictionary(grouping: waiting) { URL(string: $0)?.host()?.lowercased() ?? "" }
         let untouched = (project?.scope.allowed ?? []).filter { !$0.hasPrefix("*.") }
+        let places = findings.compactMap { project?.hosts(of: $0) }
         return Set(requests.keys).union(checks.keys).union(waiting.keys).union(untouched).map { host in
             let reqIDs = Set(requests[host, default: []].map(\.id))
-            let netIDs = Set(checks[host, default: []].map(\.id))
-            let ownProofIDs = reqIDs.union(netIDs)
             let earliest = ((requests[host]?.map(\.date) ?? []) + (checks[host]?.map(\.date) ?? [])).min()
-            return Site(host: host, first: earliest, requests: reqIDs.count, findings: findings.count { !ownProofIDs.isDisjoint(with: $0.proofs) }, waiting: waiting[host]?.count ?? 0)
+            return Site(host: host, first: earliest, requests: reqIDs.count, findings: places.count { $0.contains(host) }, waiting: waiting[host]?.count ?? 0)
         }.sorted { ($0.first ?? .distantFuture, $0.host) < ($1.first ?? .distantFuture, $1.host) }
     }
 
@@ -354,6 +357,14 @@ struct ProofItem: Identifiable, Equatable {
         change { $0.findings.removeAll { $0.id == id } }
         if finding == id { finding = nil }
     }
+    func update(accessCheck id: UUID, _ edit: (inout AccessCheck) -> Void) {
+        change { project in if let index = project.accessChecks.firstIndex(where: { $0.id == id }) { edit(&project.accessChecks[index]) } }
+    }
+    /// The requests it sent stay in the project.
+    func deleteAccessCheck(_ id: UUID) {
+        change { $0.accessChecks.removeAll { $0.id == id } }
+        if accessCheck == id { accessCheck = nil }
+    }
 
     // MARK: Network, Binaries and Passwords
 
@@ -501,6 +512,7 @@ struct ProofItem: Identifiable, Equatable {
         }
         if let one = project.evidence.first(where: { $0.id == id }) { return ProofItem(id: id, symbol: "text.quote", title: one.title) }
         if let one = project.recordings.first(where: { $0.id == id }) { return ProofItem(id: id, symbol: "record.circle", title: one.title) }
+        if let check = project.accessChecks.first(where: { $0.id == id }) { return ProofItem(id: id, symbol: "person.2.fill", title: "Access: \(check.method) \(check.host)\(check.path)") }
         return nil
     }
 
@@ -518,6 +530,8 @@ struct ProofItem: Identifiable, Equatable {
             pocket = one.pocket.flatMap(Pocket.init) ?? .browser
         } else if project.recordings.contains(where: { $0.id == id }) {
             (recording, pocket) = (id, .browser)
+        } else if project.accessChecks.contains(where: { $0.id == id }) {
+            (accessCheck, pocket) = (id, .web)
         }
     }
 

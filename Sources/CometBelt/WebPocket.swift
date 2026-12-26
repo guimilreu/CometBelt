@@ -35,7 +35,17 @@ struct WebPocket: View {
                     }
                 }
                 if let exchange = hunt.exchanges.first(where: { $0.id == hunt.exchange }) {
-                    ExchangeView(hunt: hunt, exchange: exchange) { withAnimation(.liquid) { (hunt.pocket, isWritingMore) = (.web, true) } }
+                    ExchangeView(
+                        hunt: hunt,
+                        exchange: exchange,
+                        onEdit: { withAnimation(.liquid) { (hunt.pocket, isWritingMore) = (.web, true) } },
+                        onCheckAccess: {
+                            if let project = hunt.project {
+                                AccessRunner.of(project.id).pick(exchange)
+                            }
+                            withAnimation(.liquid) { tab = .access }
+                        }
+                    )
                         .frame(maxWidth: 460)
                         .padding(.bottom, PocketView.beltSpace)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -43,6 +53,7 @@ struct WebPocket: View {
             }
         }
         .padding([.horizontal, .top], 14)
+        .onChange(of: hunt.accessCheck, initial: true) { if hunt.accessCheck != nil { tab = .access } }
         .sheet(isPresented: $isEditingValues) { EnvironmentForm(hunt: hunt) }
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [UTType(filenameExtension: "har") ?? .json, .json]) { result in
             guard case .success(let url) = result else { return }
@@ -171,6 +182,7 @@ private struct ExchangeView: View {
     let hunt: Hunt
     let exchange: Exchange
     let onEdit: () -> Void
+    let onCheckAccess: () -> Void
     @State private var showsRequest = false
     @State private var isComparing = false
 
@@ -190,6 +202,7 @@ private struct ExchangeView: View {
             HStack(spacing: 6) {
                 KeepMenu(hunt: hunt, id: exchange.id)
                 Button("Copy as cURL") { PocketView.copy(exchange.curl) }.buttonStyle(Pill(tone: .ghost)).help("It may hold passwords and cookies")
+                Button("Check access") { onCheckAccess() }.buttonStyle(Pill(tone: .ghost)).help("Send this request as other accounts, or signed out")
                 Button("Edit and resend") { hunt.write(exchange); onEdit() }.buttonStyle(Pill(tone: .ghost))
             }
         }

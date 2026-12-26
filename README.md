@@ -31,6 +31,7 @@
 - **Look inside of a page.** See the messages that pages send to each other and who listens, and read or edit cookies, storage and databases.
 - **Record the steps.** Use the site, and each click and field becomes a numbered step with a picture, ready for the report. Passwords, cards and codes are hidden.
 - **Start from a schema.** Bring in an OpenAPI or GraphQL file, and get a request ready for each thing the API can do. Nothing is sent until you send it.
+- **Check who is let in.** In Web → Access, replay one request or an account's pages as Signed out, another account's browser cookies and headers, another environment, or custom headers. Answers that match the baseline stand out, can be compared side by side, and go straight into a report with secrets hidden.
 - **Compare two answers.** See only what is different between them.
 - **Use another browser, or a phone.** Turn on the proxy in Web → Proxy. It opens HTTPS only for the sites in scope. Everything else goes through without being read.
 - **Find more pages.** CometBelt reads the `robots.txt` and the sitemaps of the sites in scope, and lists the addresses they publish. It guesses nothing.
@@ -90,7 +91,7 @@ Reports hide sign-in headers, cookies, tokens, and fields named like a password 
 ## Known limits
 
 - From Postman come addresses, headers, bearer tokens, and raw or form bodies. Scripts, files and other kinds of sign-in are left out.
-- It has no scanner. Web sends one request at a time, and Repeat sends a list of up to 500 values in order, at most 10 in a second. It stops when you say so, when the site asks to slow down, and after three requests without an answer.
+- It has no scanner. Web sends one request at a time, Repeat sends a list of up to 500 values in order, and Access checks up to 100 unique requests of an account in order, at most 10 in a second. Both stop when you say so, when the site asks to slow down, and after three requests without an answer.
 - The Browser pocket needs Chrome, Edge, Brave or Chromium on the Mac. Pictures, fonts, styles and films are not kept.
 - Trace finds the word as you wrote it. If a site encodes it as a whole, for example in Base64, it isn't found. Code run by `eval` is not seen.
 - OpenAPI and GraphQL schemas come in as JSON: not YAML, and not the GraphQL language. For GraphQL, that is the answer to the introspection query.
@@ -123,7 +124,7 @@ Schemas in YAML, and deeper binary disassembly. Tell us what you miss the most i
 The project has no external dependencies.
 
 ```bash
-swift test    # scope, reports, real requests a real proxy and a real browser on your Mac, and the real window
+swift test    # scope, reports, real requests, a real proxy and a real browser on your Mac, and the real window
 ```
 
 To ask for something or report a problem, open an [issue](https://github.com/guimilreu/CometBelt/issues).
