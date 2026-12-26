@@ -29,48 +29,48 @@ import Testing
     @Test func keepsWhatIsInScope() async throws {
         let server = try await ClientTests.Server(page(#"<a href="/next">"#)), hunt = hunt("127.0.0.1")
         defer { server.listener.cancel(); try? FileManager.default.removeItem(at: folder) }
-        try await hunt.browser.start(for: hunt, port: 0) { try Authority() }
-        let proxy = "http://" + hunt.browser.address!
+        try await hunt.proxy.start(for: hunt, port: 0) { try Authority() }
+        let proxy = "http://" + hunt.proxy.address!
         #expect(try await curl(["-x", proxy, "-H", "X-A: 1", "-d", "a=b", server.address + "/in?x=1"]) == #"<a href="/next">"#)
         await waitUntil { !hunt.exchanges.isEmpty }
         let one = try #require(hunt.exchanges.first)
         #expect(one.path == "/in?x=1" && one.method == "POST" && one.requestBody == "a=b" && one.status == 200 && hunt.waiting == [server.address + "/next"])
         #expect(server.requests.first?.contains("X-A: 1\r\n") == true && server.requests.first?.lowercased().contains("proxy-connection") == false)
         #expect(try await curl([proxy + "/"]).hasPrefix("CometBelt is on."))
-        await hunt.browser.stop()
+        await hunt.proxy.stop()
         #expect(try await curl(["-x", proxy, server.address]).contains("curl: (7)"))
     }
 
     @Test func leavesTheRestAlone() async throws {
         let server = try await ClientTests.Server(page("other")), hunt = hunt("example.com")
         defer { server.listener.cancel(); try? FileManager.default.removeItem(at: folder) }
-        hunt.browser.isHolding = true
-        try await hunt.browser.start(for: hunt, port: 0) { try Authority() }
-        let proxy = "http://" + hunt.browser.address!
+        hunt.proxy.isHolding = true
+        try await hunt.proxy.start(for: hunt, port: 0) { try Authority() }
+        let proxy = "http://" + hunt.proxy.address!
         #expect(try await curl(["-x", proxy, server.address]) == "other")
         #expect(try await curl(["-x", proxy, "--proxytunnel", server.address]) == "other")
-        #expect(hunt.exchanges.isEmpty && hunt.browser.held.isEmpty && server.requests.count == 2)
-        await hunt.browser.stop()
+        #expect(hunt.exchanges.isEmpty && hunt.proxy.held.isEmpty && server.requests.count == 2)
+        await hunt.proxy.stop()
     }
 
     @Test func holdsEditsAndDrops() async throws {
         let server = try await ClientTests.Server(page("ok")), hunt = hunt("127.0.0.1")
         defer { server.listener.cancel(); try? FileManager.default.removeItem(at: folder) }
-        try await hunt.browser.start(for: hunt, port: 0) { try Authority() }
-        let proxy = "http://" + hunt.browser.address!
-        hunt.browser.isHolding = true
+        try await hunt.proxy.start(for: hunt, port: 0) { try Authority() }
+        let proxy = "http://" + hunt.proxy.address!
+        hunt.proxy.isHolding = true
         func send(_ decide: (UUID) -> Void) async throws -> String {
             async let answer = curl(["-x", proxy, "-d", "a=b", server.address + "/first"])
-            await waitUntil { !hunt.browser.held.isEmpty }
-            decide(try #require(hunt.browser.held.first).id)
+            await waitUntil { !hunt.proxy.held.isEmpty }
+            decide(try #require(hunt.proxy.held.first).id)
             return try await answer
         }
-        #expect(try await send { id in hunt.browser.edit(id) { $0.address = server.address + "/second"; $0.body = "longer=body" }; hunt.browser.decide(id, sends: true) } == "ok")
+        #expect(try await send { id in hunt.proxy.edit(id) { $0.address = server.address + "/second"; $0.body = "longer=body" }; hunt.proxy.decide(id, sends: true) } == "ok")
         #expect(server.requests.first?.hasPrefix("POST /second HTTP/1.1") == true && server.requests.first?.hasSuffix("longer=body") == true)
-        #expect(try await send { hunt.browser.decide($0, sends: false) }.contains("You dropped this request"))
-        #expect(try await send { id in hunt.browser.edit(id) { $0.address = "http://localhost/" }; hunt.browser.decide(id, sends: true) }.contains("out of scope"))
+        #expect(try await send { hunt.proxy.decide($0, sends: false) }.contains("You dropped this request"))
+        #expect(try await send { id in hunt.proxy.edit(id) { $0.address = "http://localhost/" }; hunt.proxy.decide(id, sends: true) }.contains("out of scope"))
         #expect(server.requests.count == 1)
-        await hunt.browser.stop()
+        await hunt.proxy.stop()
     }
 
     @Test func opensHTTPSWithItsOwnCertificate() async throws {
@@ -110,9 +110,9 @@ import Testing
         }
         let hunt = hunt("127.0.0.1")
         defer { echo.cancel(); try? FileManager.default.removeItem(at: folder) }
-        try await hunt.browser.start(for: hunt, port: 0) { try Authority() }
+        try await hunt.proxy.start(for: hunt, port: 0) { try Authority() }
         let host = "127.0.0.1:\(echo.port!.rawValue)"
-        let wire = Wire(NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: hunt.browser.port!)!, using: .tcp))
+        let wire = Wire(NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: hunt.proxy.port!)!, using: .tcp))
         try await wire.open()
         try await wire.send(Data("GET http://\(host)/ws HTTP/1.1\r\nHost: \(host)\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n".utf8))
         #expect(try await wire.readHead()?.first[1] == "101")
@@ -121,7 +121,7 @@ import Testing
         #expect(try await wire.read() == Data([0x81, 0x02, 0x68, 0x69]))
         #expect(hunt.exchanges.first?.status == 101)
         wire.close()
-        await hunt.browser.stop()
+        await hunt.proxy.stop()
     }
 
     @Test func piecesHaveAnEnd() throws {

@@ -10,7 +10,7 @@ struct WebPocket: View {
     @State private var isSaving = false
     @State private var isEditingValues = false
 
-    private enum Tab { case requests, waiting, saved, browser }
+    private enum Tab { case requests, waiting, saved, proxy, access, runs }
 
     private static let methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
@@ -29,7 +29,9 @@ struct WebPocket: View {
                     case .requests: requests
                     case .waiting: waiting
                     case .saved: SavedList(hunt: hunt)
-                    case .browser: BrowserList(hunt: hunt)
+                    case .proxy: ProxyList(hunt: hunt)
+                    case .access: AccessList(hunt: hunt)
+                    case .runs: RunList(hunt: hunt)
                     }
                 }
                 if let exchange = hunt.exchanges.first(where: { $0.id == hunt.exchange }) {
@@ -95,11 +97,7 @@ struct WebPocket: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            choice("Requests", .requests)
-            choice("Not opened (\(addresses.count))", .waiting)
-            choice("Saved (\(hunt.project?.saved.count ?? 0))", .saved)
-            choice(hunt.browser.held.isEmpty ? "Browser" : "Browser (\(hunt.browser.held.count))", .browser)
-            Spacer()
+            ScrollView(.horizontal) { choices }.scrollIndicators(.never)
             if let host = hunt.host {
                 Button { withAnimation(.liquid) { hunt.host = nil } } label: { Label("Only \(host)", systemImage: "xmark") }
                     .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.mark).lineLimit(1).help("Show every site")
@@ -108,6 +106,16 @@ struct WebPocket: View {
         .padding(.horizontal, 18)
         .frame(height: 38)
         .background(Palette.mist, in: .capsule)
+    }
+    private var choices: some View {
+        HStack(spacing: 16) {
+            choice("Requests", .requests)
+            choice("Not opened (\(addresses.count))", .waiting)
+            choice("Saved (\(hunt.project?.saved.count ?? 0))", .saved)
+            choice(hunt.proxy.held.isEmpty ? "Proxy" : "Proxy (\(hunt.proxy.held.count))", .proxy)
+            choice("Access", .access)
+            choice("Repeat", .runs)
+        }
     }
     private func choice(_ title: String, _ value: Tab) -> some View {
         Button(title) { tab = value }.buttonStyle(.plain).font(.wide(12, .bold)).foregroundStyle(tab == value ? Palette.ink : Palette.soft).fixedSize().accessibilityAddTraits(tab == value ? .isSelected : [])

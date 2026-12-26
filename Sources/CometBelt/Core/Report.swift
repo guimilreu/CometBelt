@@ -19,7 +19,7 @@ nonisolated enum Report {
             if let proof = project.exchanges.first(where: { $0.id == id }) {
                 number += 1
                 parts.append("### Proof \(number): \(proof.method) \(hide(Links.clean(proof.url)))")
-                parts.append("Sent on \(proof.date.formatted(.iso8601)), answered in \(proof.milliseconds) ms.")
+                parts.append("Sent on \(proof.date.formatted(.iso8601)), answered in \(proof.milliseconds) ms.\(proof.isChanged == true ? " This request or its answer was changed on the way, by the person testing." : "")")
                 parts += [block(hide(proof.requestText)), block(hide(proof.responseText))]
             } else if let net = project.netRecords.first(where: { $0.id == id }) {
                 number += 1
@@ -31,6 +31,15 @@ nonisolated enum Report {
                 parts.append("### Proof \(number): Binary \(binary.name)")
                 parts.append("Inspected on \(binary.date.formatted(.iso8601)), SHA-256 `\(binary.sha256)`.")
                 parts.append(block(hide(binary.reportText), language: "text"))
+            } else if let one = project.evidence.first(where: { $0.id == id }) {
+                number += 1
+                parts.append("### Proof \(number): \(hide(one.title))")
+                parts.append("Seen on \(one.date.formatted(.iso8601))\(one.host.isEmpty ? "" : " in \(one.host)").")
+                parts.append(block(hide(one.text), language: "text"))
+            } else if let one = project.recordings.first(where: { $0.id == id }) {
+                number += 1
+                parts.append("### Proof \(number): \(hide(one.title))")
+                parts.append(hide(one.reportText))
             } else if let auth = project.passwordRecords.first(where: { $0.id == id }) {
                 number += 1
                 parts.append("### Proof \(number): \(auth.kind.label) audit — \(hide(auth.title))")

@@ -8,6 +8,7 @@ struct PocketView: View {
         switch hunt.pocket {
         case .map: MapPocket(hunt: hunt)
         case .web: WebPocket(hunt: hunt)
+        case .browser: BrowserPocket(hunt: hunt)
         case .decode: DecodePocket(hunt: hunt)
         case .binaries: BinariesPocket(hunt: hunt)
         case .network: NetworkPocket(hunt: hunt)

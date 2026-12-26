@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum Pocket: String, CaseIterable, Identifiable {
-    case map, web, decode, binaries, network, passwords, training, report
+    case map, web, browser, decode, binaries, network, passwords, training, report
 
     var id: Self { self }
     var name: String { rawValue.capitalized }
@@ -10,6 +10,7 @@ enum Pocket: String, CaseIterable, Identifiable {
         switch self {
         case .map: "point.3.connected.trianglepath.dotted"
         case .web: "globe"
+        case .browser: "macwindow.on.rectangle"
         case .decode: "wand.and.stars"
         case .binaries: "cpu.fill"
         case .network: "wave.3.right"
@@ -67,7 +68,8 @@ struct ProofItem: Identifiable, Equatable {
     private(set) var isInspectingBinary = false
 
     let training: Training
-    let browser = Browser()
+    let proxy = ProxyDesk()
+    let chrome = Chrome()
     private let store: Store, settings: UserDefaults
     private var saving: Task<Void, Never>?
 
@@ -77,6 +79,7 @@ struct ProofItem: Identifiable, Equatable {
         let kept = (settings.stringArray(forKey: "belt") ?? []).compactMap(Pocket.init)
         belt = kept + Pocket.allCases.filter { !kept.contains($0) }
         projects = store.load()
+        chrome.belong(to: self)
         if let first = projects.last { select(first.id) }
     }
 
@@ -85,6 +88,7 @@ struct ProofItem: Identifiable, Equatable {
     func select(_ id: UUID) {
         guard id != project?.id, let new = projects.first(where: { $0.id == id }) else { return }
         flush()
+        chrome.quit()
         project = new
         (past, host, exchange, netRecord, binary, passwordRecord, finding, problem) = (nil, nil, nil, nil, nil, nil, nil, nil)
         let firstHost = new.scope.allowed.first.map { $0.hasPrefix("*.") ? String($0.dropFirst(2)) : $0 }
@@ -103,6 +107,7 @@ struct ProofItem: Identifiable, Equatable {
     }
     func edit(name: String, allowed: String, denied: String) {
         change { ($0.name, $0.scope) = (name.trimmingCharacters(in: .whitespaces), Scope(allowed: Scope.parse(allowed), denied: Scope.parse(denied))) }
+        chrome.refresh()
     }
     func openExample() {
         if !projects.contains(where: \.isExample) { projects.append(.example()) }
@@ -113,6 +118,7 @@ struct ProofItem: Identifiable, Equatable {
         guard let project else { return }
         saving?.cancel()
         saving = nil
+        chrome.quit()
         do { if !project.isExample { try store.delete(project.id) } } catch { return problem = "The project could not be moved to the Trash: \(error.localizedDescription)" }
         projects.removeAll { $0.id == project.id }
         self.project = nil
@@ -120,7 +126,8 @@ struct ProofItem: Identifiable, Equatable {
         if let next = projects.last { select(next.id) }
     }
 
-    private func change(_ edit: (inout Project) -> Void) {
+    /// Every change to the open project goes through here, so it is also saved.
+    func change(_ edit: (inout Project) -> Void) {
         guard var project else { return }
         edit(&project)
         self.project = project
@@ -134,6 +141,8 @@ struct ProofItem: Identifiable, Equatable {
             do { try await store.saveAside(project) } catch { problem = "The project could not be saved: \(error.localizedDescription)" }
         }
     }
+    /// A change that adds something new, which only shows in the present.
+    func add(_ edit: (inout Project) -> Void) { past = nil; change(edit) }
     /// Writes at once what is waiting to be saved.
     func flush() {
         guard let saving, let project, !project.isExample else { return }
@@ -222,6 +231,7 @@ struct ProofItem: Identifiable, Equatable {
                 + project.binaries.map(\.date)
                 + project.passwordRecords.map(\.date)
                 + project.findings.map(\.date)
+                + project.evidence.map(\.date) + project.accessChecks.map(\.date) + project.scripts.map(\.date) + project.recordings.map(\.date) + project.runs.map(\.date)
         )
     }
 
@@ -262,6 +272,19 @@ struct ProofItem: Identifiable, Equatable {
         guard project?.id == id else { return }
         change { $0.exchanges.append(exchange) }
     }
+    /// A WebSocket comes again each time it has new messages.
+    func keep(_ new: [Exchange], in id: UUID) {
+        guard project?.id == id else { return }
+        change { project in
+            for one in new {
+                if one.frames != nil, let index = project.exchanges.lastIndex(where: { $0.id == one.id }) { project.exchanges[index] = one } else { project.exchanges.append(one) }
+            }
+        }
+    }
+    /// Where the browser of an account keeps its cookies.
+    func profile(of account: Account) -> URL { store.folder(of: project?.id ?? UUID(), isPassing: project?.isExample ?? true).appending(path: "Browsers/\(account.id.uuidString)") }
+    /// Files too big for the project itself, such as pictures.
+    var files: URL? { project.map { store.folder(of: $0.id, isPassing: $0.isExample).appending(path: "Files") } }
 
     /// Asks each known site for the addresses it publishes.
     func findPages() async {
@@ -464,6 +487,8 @@ struct ProofItem: Identifiable, Equatable {
         if let auth = project.passwordRecords.first(where: { $0.id == id }) {
             return ProofItem(id: id, symbol: Pocket.passwords.symbol, title: auth.title)
         }
+        if let one = project.evidence.first(where: { $0.id == id }) { return ProofItem(id: id, symbol: "text.quote", title: one.title) }
+        if let one = project.recordings.first(where: { $0.id == id }) { return ProofItem(id: id, symbol: "record.circle", title: one.title) }
         return nil
     }
 
@@ -477,6 +502,10 @@ struct ProofItem: Identifiable, Equatable {
             (binary, pocket) = (id, .binaries)
         } else if project.passwordRecords.contains(where: { $0.id == id }) {
             (passwordRecord, pocket) = (id, .passwords)
+        } else if let one = project.evidence.first(where: { $0.id == id }) {
+            pocket = one.pocket.flatMap(Pocket.init) ?? .browser
+        } else if project.recordings.contains(where: { $0.id == id }) {
+            pocket = .browser
         }
     }
 
