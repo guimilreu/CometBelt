@@ -172,10 +172,14 @@ private struct ExchangeView: View {
     let exchange: Exchange
     let onEdit: () -> Void
     @State private var showsRequest = false
+    @State private var isComparing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(exchange.method) \(exchange.path)").font(.wide(16, .heavy)).lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 12) {
+                Text("\(exchange.method) \(exchange.path)").font(.wide(16, .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                Button("Compare with…") { isComparing = true }.buttonStyle(Pill(tone: .ghost)).fixedSize().help("See what is different in another answer")
+            }
             HStack(spacing: 14) {
                 part("Response", isOn: !showsRequest) { showsRequest = false }
                 part("Request", isOn: showsRequest) { showsRequest = true }
@@ -201,6 +205,7 @@ private struct ExchangeView: View {
         .foregroundStyle(.white)
         .padding(20)
         .background(Palette.panel, in: .rect(cornerRadius: 30, style: .continuous))
+        .sheet(isPresented: $isComparing) { CompareView(hunt: hunt, first: exchange) }
     }
 
     private func part(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
