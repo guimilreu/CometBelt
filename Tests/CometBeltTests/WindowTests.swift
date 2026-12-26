@@ -54,11 +54,11 @@ import Testing
         try await mouse(.leftMouseDown, pocket(1), belt)
         try await mouse(.leftMouseUp, pocket(1), belt)
         #expect(hunt.pocket == .web)
-        try await drag(from: pocket(7), to: pocket(0), y: belt)
+        try await drag(from: pocket(Pocket.allCases.count - 1), to: pocket(0), y: belt)
         #expect(hunt.belt == [.report] + Pocket.allCases.dropLast())
         #expect(hunt.pocket == .web)
         #expect(Hunt(store: Store(folder: Self.folder), settings: Self.settings).belt == hunt.belt)
-        hunt.move(.report, to: 7)
+        hunt.move(.report, to: Pocket.allCases.count - 1)
     }
 
     @Test func workIsSavedAndTheExampleIsNot() throws {

@@ -29,8 +29,10 @@ nonisolated struct Store: Sendable {
     /// Goes to the Trash, so a wrong click can be undone.
     func delete(_ id: UUID) throws {
         let file = file(id)
-        if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.trashItem(at: file, resultingItemURL: nil) }
+        for place in [file, folder(of: id)] where FileManager.default.fileExists(atPath: place.path) { try FileManager.default.trashItem(at: place, resultingItemURL: nil) }
     }
 
+    /// What belongs to a project and doesn't fit in its file. The example leaves nothing behind for long.
+    func folder(of id: UUID, isPassing: Bool = false) -> URL { (isPassing ? FileManager.default.temporaryDirectory.appending(path: "CometBelt") : folder).appending(path: id.uuidString) }
     private func file(_ id: UUID) -> URL { folder.appending(path: "\(id.uuidString).json") }
 }

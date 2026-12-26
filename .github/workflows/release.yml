@@ -16,7 +16,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - run: swift test
+      # Many browsers at once are too much for this machine, and pages open too late.
+      - run: swift test --no-parallel
       - run: scripts/build-app.sh "$GITHUB_REF_NAME"
       - run: ditto -c -k --keepParent build/CometBelt.app CometBelt.zip
       - run: gh release create "$GITHUB_REF_NAME" CometBelt.zip --generate-notes

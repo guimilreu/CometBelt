@@ -255,16 +255,7 @@ private struct BinaryWorkbenchView: View {
 
             // Action Bar
             HStack(spacing: 6) {
-                Menu("Keep as proof") {
-                    Button("New finding") { withAnimation(.liquid) { hunt.addFinding(proof: record.id) } }
-                    if !hunt.findings.isEmpty { Divider() }
-                    ForEach(hunt.findings) { finding in
-                        Toggle(finding.name, isOn: Binding { finding.proofs.contains(record.id) } set: { _ in hunt.toggle(record.id, in: finding.id) })
-                    }
-                }
-                .menuStyle(.button)
-                .buttonStyle(Pill(tone: .hot))
-                .fixedSize()
+                KeepMenu(hunt: hunt, id: record.id)
 
                 Button("Copy summary") { PocketView.copy(record.reportText) }.buttonStyle(Pill(tone: .ghost))
                 Button("Copy SHA-256") { PocketView.copy(record.sha256) }.buttonStyle(Pill(tone: .ghost))

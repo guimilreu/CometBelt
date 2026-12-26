@@ -567,8 +567,8 @@ nonisolated enum CrackEngine {
         let cores = max(1, ProcessInfo.processInfo.activeProcessorCount)
         let chunkSize = max(1, (total + cores - 1) / cores)
 
-        let sharedTested = Mutex(0)
-        let sharedMatches = Mutex<[String: BatchMatch]>([:])
+        let sharedTested = Shared(0)
+        let sharedMatches = Shared<[String: BatchMatch]>([:])
 
         await withTaskGroup(of: Void.self) { group in
             for worker in 0..<cores {
@@ -627,8 +627,8 @@ nonisolated enum CrackEngine {
         let total = Int(limit)
         let chunk = max(1, (limit + UInt64(cores) - 1) / UInt64(cores))
 
-        let sharedTested = Mutex(0)
-        let sharedMatches = Mutex<[String: BatchMatch]>([:])
+        let sharedTested = Shared(0)
+        let sharedMatches = Shared<[String: BatchMatch]>([:])
 
         await withTaskGroup(of: Void.self) { group in
             for worker in 0..<cores {
@@ -686,6 +686,13 @@ nonisolated enum CrackEngine {
         return line
     }
 
+    /// Swift 6.2 does not let several tasks capture a Mutex that is a local constant, so it travels inside of an object.
+    private final class Shared<Value: Sendable>: Sendable {
+        private let value: Mutex<Value>
+        init(_ value: Value) { self.value = Mutex(value) }
+        func withLock<Result: Sendable>(_ body: (inout Value) -> Result) -> Result { value.withLock { body(&$0) } }
+    }
+
     /// Fast indexed multi-hash matcher (O(1) table lookup for raw hex hashes + bcrypt/JWT/PBKDF2).
     private struct FastBatchMatcher: Sendable {
         let salt: Data
@@ -721,9 +728,9 @@ nonisolated enum CrackEngine {
                 } else if let m = s.firstMatch(of: #/^pbkdf2_sha256\$(\d+)\$([^$]+)\$([A-Za-z0-9+/=]+)$/#),
                           let it = Int(m.1), let exp = Data(base64Encoded: String(m.3)) {
                     pb.append((t, it, Data(String(m.2).utf8), exp))
-                } else if s.count == 41, s.hasPrefix("*"), let d = HexSearcher.parseHex(String(s.dropFirst())).map(Data.init) {
+                } else if s.count == 41, s.hasPrefix("*"), let d = HexSearcher.parseHex(String(s.dropFirst())).map({ Data($0) }) {
                     my[d, default: []].append(t)
-                } else if let d = HexSearcher.parseHex(s).map(Data.init) {
+                } else if let d = HexSearcher.parseHex(s).map({ Data($0) }) {
                     switch d.count {
                     case 16: h16[d, default: []].append(t)
                     case 20: h20[d, default: []].append(t)

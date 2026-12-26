@@ -50,6 +50,27 @@ struct CoreTests {
         #expect(text.contains("````http"))
     }
 
+    @Test func whereComesFromEveryProof() throws {
+        let hunt = Hunt(store: Store(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)), settings: UserDefaults(suiteName: UUID().uuidString)!)
+        defer { hunt.delete() }
+        hunt.create(name: "Mine", allowed: "a.com", denied: "")
+        let steps = [Recording.Step(kind: .open, label: "https://app.a.com/x?y=1"), Recording.Step(kind: .click, label: "https://not-opened.com/")]
+        let recording = Recording(title: "Steps", steps: steps), evidence = Evidence(title: "Message", host: "b.a.com", text: "x"), nowhere = Evidence(title: "Hash", text: "x")
+        hunt.add { $0.recordings.append(recording); $0.evidence += [evidence, nowhere] }
+        hunt.addFinding(proof: recording.id)
+        let finding = try #require(hunt.finding)
+        func place() throws -> String? { Report.markdown(try #require(hunt.findings.first { $0.id == finding }), in: try #require(hunt.project)).split(separator: "\n").first { $0.hasPrefix("- **Where:**") }.map(String.init) }
+        #expect(try place() == "- **Where:** app.a.com")
+        hunt.toggle(evidence.id, in: finding)
+        hunt.toggle(nowhere.id, in: finding)
+        #expect(try place() == "- **Where:** app.a.com, b.a.com")
+        // The map counts the finding in the same sites.
+        hunt.edit(name: "Mine", allowed: "a.com app.a.com b.a.com", denied: "")
+        #expect(hunt.sites.filter { $0.findings == 1 }.map(\.host).sorted() == ["app.a.com", "b.a.com"] && hunt.sites.count == 3)
+        hunt.openProof(recording.id)
+        #expect(hunt.pocket == .browser && hunt.recording == recording.id)
+    }
+
     @Test func decoderReadsAndWrites() {
         func read(_ text: String) -> [String: String] { Dictionary(uniqueKeysWithValues: Decoder.read(text).map { ($0.name, $0.text) }) }
         #expect(read("aGVsbG8gd29ybGQ=")["From Base64"] == "hello world")

@@ -31,6 +31,12 @@ nonisolated struct Exchange: Codable, Identifiable, Equatable, Sendable {
     var milliseconds = 0
     /// Addresses of the same project that the answer points to.
     var links: [String] = []
+    /// Whose browser made it. Nothing for what came by another way.
+    var account: UUID?
+    /// The messages, when it is a WebSocket.
+    var frames: [SocketFrame]?
+    /// The request or the answer was changed on its way, by a rule or by hand.
+    var isChanged: Bool?
 
     var host: String { URL(string: url)?.host()?.lowercased() ?? "" }
     var path: String {
@@ -78,6 +84,14 @@ nonisolated struct Project: Codable, Identifiable, Equatable, Sendable {
     var saved: [Saved] = []
     /// How the program wants its reports. Empty for the form of CometBelt.
     var template = ""
+    var accounts: [Account] = []
+    var rules: [Rule] = []
+    var snippets: [Snippet] = []
+    var evidence: [Evidence] = []
+    var accessChecks: [AccessCheck] = []
+    var scripts: [ScriptRecord] = []
+    var recordings: [Recording] = []
+    var runs: [Run] = []
 
     var variables: [Variable] { environments.first { $0.id == environment }?.variables ?? [] }
 }
@@ -95,7 +109,15 @@ nonisolated extension Project {
             findings: try file.decodeIfPresent([Finding].self, forKey: .findings) ?? [],
             isExample: try file.decodeIfPresent(Bool.self, forKey: .isExample) ?? false,
             environments: try file.decodeIfPresent([Environment].self, forKey: .environments) ?? [], environment: try file.decodeIfPresent(UUID.self, forKey: .environment), saved: try file.decodeIfPresent([Saved].self, forKey: .saved) ?? [],
-            template: try file.decodeIfPresent(String.self, forKey: .template) ?? ""
+            template: try file.decodeIfPresent(String.self, forKey: .template) ?? "",
+            accounts: try file.decodeIfPresent([Account].self, forKey: .accounts) ?? [],
+            rules: try file.decodeIfPresent([Rule].self, forKey: .rules) ?? [],
+            snippets: try file.decodeIfPresent([Snippet].self, forKey: .snippets) ?? [],
+            evidence: try file.decodeIfPresent([Evidence].self, forKey: .evidence) ?? [],
+            accessChecks: try file.decodeIfPresent([AccessCheck].self, forKey: .accessChecks) ?? [],
+            scripts: try file.decodeIfPresent([ScriptRecord].self, forKey: .scripts) ?? [],
+            recordings: try file.decodeIfPresent([Recording].self, forKey: .recordings) ?? [],
+            runs: try file.decodeIfPresent([Run].self, forKey: .runs) ?? []
         )
     }
 }

@@ -6,7 +6,7 @@ struct SavedList: View {
 
     var body: some View {
         let saved = hunt.project?.saved ?? [], folders = Dictionary(grouping: saved, by: \.folder)
-        if saved.isEmpty { Empty(title: "Nothing saved yet", text: "Save a request with the star, or bring in a collection from Postman.") } else {
+        if saved.isEmpty { Empty(title: "Nothing saved yet", text: "Save a request with the star, or bring in a collection from Postman, or the OpenAPI or GraphQL schema of an API.") } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     ForEach(folders.keys.sorted(), id: \.self) { folder in
