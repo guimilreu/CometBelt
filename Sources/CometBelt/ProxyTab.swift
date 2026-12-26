@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The proxy as the screen sees it: on or off, and the requests that wait for a decision.
-@Observable final class Browser {
+@Observable final class ProxyDesk {
     struct Held: Identifiable {
         let id = UUID(), original: Draft
         var draft: Draft
@@ -22,7 +22,7 @@ import UniformTypeIdentifiers
 
     var address: String? { port.map { "127.0.0.1:\($0)" } }
 
-    func start(for hunt: Hunt, port: UInt16 = Browser.port, authority: () throws -> Authority = Authority.kept) async throws {
+    func start(for hunt: Hunt, port: UInt16 = ProxyDesk.port, authority: () throws -> Authority = Authority.kept) async throws {
         guard proxy == nil, !isStarting else { return }
         isStarting = true
         defer { isStarting = false }
@@ -54,30 +54,30 @@ import UniformTypeIdentifiers
     }
 }
 
-struct BrowserList: View {
+struct ProxyList: View {
     let hunt: Hunt
 
-    private var browser: Browser { hunt.browser }
+    private var desk: ProxyDesk { hunt.proxy }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(browser.address.map { "Listening on \($0)" } ?? "See what your browser sends").font(.wide(16, .heavy)).textSelection(.enabled)
+                        Text(desk.address.map { "Listening on \($0)" } ?? "See what your browser sends").font(.wide(16, .heavy)).textSelection(.enabled)
                         Text("Only what is in scope is read and kept. The rest goes through closed.").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft)
                     }
                     Spacer(minLength: 0)
-                    if browser.port != nil {
-                        Button { withAnimation(.liquid) { browser.isHolding.toggle() } } label: { Label(browser.isHolding ? "Let go" : "Hold requests", systemImage: browser.isHolding ? "play.fill" : "pause.fill") }
-                            .buttonStyle(Pill(tone: browser.isHolding ? .dark : .back)).help("Stop each request, to change or drop it before it goes")
+                    if desk.port != nil {
+                        Button { withAnimation(.liquid) { desk.isHolding.toggle() } } label: { Label(desk.isHolding ? "Let go" : "Hold requests", systemImage: desk.isHolding ? "play.fill" : "pause.fill") }
+                            .buttonStyle(Pill(tone: desk.isHolding ? .dark : .back)).help("Stop each request, to change or drop it before it goes")
                     }
-                    Button(browser.port == nil ? "Turn on" : "Turn off", action: toggle).buttonStyle(Pill(tone: browser.port == nil ? .hot : .back)).disabled(browser.isStarting)
+                    Button(desk.port == nil ? "Turn on" : "Turn off", action: toggle).buttonStyle(Pill(tone: desk.port == nil ? .hot : .back)).disabled(desk.isStarting)
                 }
                 .modifier(Card())
-                ForEach(browser.held) { HeldCard(browser: browser, held: $0) }
-                if browser.isHolding, browser.held.isEmpty { Text("Waiting for the next request.").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft).padding(.horizontal, 18) }
-                if let address = browser.address, browser.held.isEmpty { steps(address) }
+                ForEach(desk.held) { HeldCard(desk: desk, held: $0) }
+                if desk.isHolding, desk.held.isEmpty { Text("Waiting for the next request.").font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.soft).padding(.horizontal, 18) }
+                if let address = desk.address, desk.held.isEmpty { steps(address) }
             }
             .padding(.bottom, PocketView.beltSpace)
         }
@@ -110,7 +110,7 @@ struct BrowserList: View {
 
     private func toggle() {
         Task {
-            do { if browser.port == nil { hunt.problem = nil; try await browser.start(for: hunt) } else { await browser.stop() } }
+            do { if desk.port == nil { hunt.problem = nil; try await desk.start(for: hunt) } else { await desk.stop() } }
             catch { hunt.problem = "The proxy could not start: \(error.localizedDescription)" }
         }
     }
@@ -124,18 +124,18 @@ struct BrowserList: View {
 }
 
 private struct HeldCard: View {
-    let browser: Browser
-    let held: Browser.Held
+    let desk: ProxyDesk
+    let held: ProxyDesk.Held
 
-    private func binding(_ path: WritableKeyPath<Draft, String>) -> Binding<String> { Binding { held.draft[keyPath: path] } set: { new in browser.edit(held.id) { $0[keyPath: path] = new } } }
+    private func binding(_ path: WritableKeyPath<Draft, String>) -> Binding<String> { Binding { held.draft[keyPath: path] } set: { new in desk.edit(held.id) { $0[keyPath: path] = new } } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text(held.draft.method).font(.wide(13, .heavy))
                 Field(hint: "https://", text: binding(\.address), isCode: true)
-                Button("Drop") { withAnimation(.liquid) { browser.decide(held.id, sends: false) } }.buttonStyle(Pill(tone: .back))
-                Button("Send") { withAnimation(.liquid) { browser.decide(held.id, sends: true) } }.buttonStyle(Pill(tone: .hot))
+                Button("Drop") { withAnimation(.liquid) { desk.decide(held.id, sends: false) } }.buttonStyle(Pill(tone: .back))
+                Button("Send") { withAnimation(.liquid) { desk.decide(held.id, sends: true) } }.buttonStyle(Pill(tone: .hot))
             }
             CodeText(binding(\.headers)).frame(height: 110)
             if !held.original.body.isEmpty { Divider(); CodeText(binding(\.body)).frame(height: 80) }

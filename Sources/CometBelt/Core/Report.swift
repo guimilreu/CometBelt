@@ -1,5 +1,14 @@
 import Foundation
 
+nonisolated extension Project {
+    /// The sites that the proofs of a finding come from.
+    func hosts(of finding: Finding) -> Set<String> {
+        Set(finding.proofs.flatMap { id in
+            [exchanges.first { $0.id == id }?.host, netRecords.first { $0.id == id }?.host, evidence.first { $0.id == id }?.host, accessChecks.first { $0.id == id }?.host].compactMap(\.self) + (recordings.first { $0.id == id }?.hosts ?? [])
+        }).subtracting([""])
+    }
+}
+
 nonisolated enum Report {
     static func markdown(_ project: Project) -> String {
         let ready = project.findings.filter { $0.readyAt != nil }
@@ -7,9 +16,7 @@ nonisolated enum Report {
     }
 
     static func markdown(_ finding: Finding, in project: Project) -> String {
-        let exchangeHosts = finding.proofs.compactMap { id in project.exchanges.first { $0.id == id }?.host }
-        let netHosts = finding.proofs.compactMap { id in project.netRecords.first { $0.id == id }?.host }.filter { !$0.isEmpty }
-        let sites = Set(exchangeHosts + netHosts).sorted().joined(separator: ", ")
+        let sites = project.hosts(of: finding).sorted().joined(separator: ", ")
         var parts = ["## \(finding.name)", (["- **Severity:** \(finding.severity.name)", "- **Found:** \(finding.date.formatted(.iso8601.year().month().day()))"] + (sites.isEmpty ? [] : ["- **Where:** \(sites)"])).joined(separator: "\n")]
         let hide = { (text: String) in Secrets.hide(text, values: project.environments.flatMap(\.variables).filter(\.isSecret).map(\.value)) }
         if !project.template.isEmpty { parts = [] }
@@ -19,7 +26,7 @@ nonisolated enum Report {
             if let proof = project.exchanges.first(where: { $0.id == id }) {
                 number += 1
                 parts.append("### Proof \(number): \(proof.method) \(hide(Links.clean(proof.url)))")
-                parts.append("Sent on \(proof.date.formatted(.iso8601)), answered in \(proof.milliseconds) ms.")
+                parts.append("Sent on \(proof.date.formatted(.iso8601)), answered in \(proof.milliseconds) ms.\(proof.isChanged == true ? " This request or its answer was changed on the way, by the person testing." : "")")
                 parts += [block(hide(proof.requestText)), block(hide(proof.responseText))]
             } else if let net = project.netRecords.first(where: { $0.id == id }) {
                 number += 1
@@ -31,11 +38,24 @@ nonisolated enum Report {
                 parts.append("### Proof \(number): Binary \(binary.name)")
                 parts.append("Inspected on \(binary.date.formatted(.iso8601)), SHA-256 `\(binary.sha256)`.")
                 parts.append(block(hide(binary.reportText), language: "text"))
+            } else if let one = project.evidence.first(where: { $0.id == id }) {
+                number += 1
+                parts.append("### Proof \(number): \(hide(one.title))")
+                parts.append("Seen on \(one.date.formatted(.iso8601))\(one.host.isEmpty ? "" : " in \(one.host)").")
+                parts.append(block(hide(one.text), language: "text"))
+            } else if let one = project.recordings.first(where: { $0.id == id }) {
+                number += 1
+                parts.append("### Proof \(number): \(hide(one.title))")
+                parts.append(hide(one.reportText))
             } else if let auth = project.passwordRecords.first(where: { $0.id == id }) {
                 number += 1
                 parts.append("### Proof \(number): \(auth.kind.label) audit — \(hide(auth.title))")
                 parts.append("Recorded on \(auth.date.formatted(.iso8601)) (\(auth.verdict.label)).")
                 parts.append(block(hide(auth.reportText), language: "text"))
+            } else if let check = project.accessChecks.first(where: { $0.id == id }) {
+                number += 1
+                parts.append("### Proof \(number): Access — \(check.method) \(hide(Links.clean(check.url)))")
+                parts.append(hide(check.reportText(in: project)))
             }
         }
         guard !project.template.isEmpty else { return parts.joined(separator: "\n\n") }

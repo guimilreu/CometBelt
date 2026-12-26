@@ -38,7 +38,7 @@ struct HuntView: View {
         .background(Palette.back)
         .foregroundStyle(Palette.ink)
         .ignoresSafeArea()
-        .frame(minWidth: 860, minHeight: 680)
+        .frame(minWidth: 900, minHeight: 680)
         .animation(.liquid, value: hunt.problem)
         .sheet(item: $form) { ProjectForm(hunt: hunt, kind: $0) }
     }

@@ -18,5 +18,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - run: swift test
+      # Many browsers at once are too much for this machine, and pages open too late.
+      - run: swift test --no-parallel
       - run: ARCHS=arm64 scripts/build-app.sh

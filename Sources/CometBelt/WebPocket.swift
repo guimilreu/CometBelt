@@ -10,7 +10,7 @@ struct WebPocket: View {
     @State private var isSaving = false
     @State private var isEditingValues = false
 
-    private enum Tab { case requests, waiting, saved, browser }
+    private enum Tab { case requests, waiting, saved, proxy, access, runs }
 
     private static let methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
 
@@ -29,11 +29,23 @@ struct WebPocket: View {
                     case .requests: requests
                     case .waiting: waiting
                     case .saved: SavedList(hunt: hunt)
-                    case .browser: BrowserList(hunt: hunt)
+                    case .proxy: ProxyList(hunt: hunt)
+                    case .access: AccessList(hunt: hunt)
+                    case .runs: RunList(hunt: hunt)
                     }
                 }
                 if let exchange = hunt.exchanges.first(where: { $0.id == hunt.exchange }) {
-                    ExchangeView(hunt: hunt, exchange: exchange) { withAnimation(.liquid) { (hunt.pocket, isWritingMore) = (.web, true) } }
+                    ExchangeView(
+                        hunt: hunt,
+                        exchange: exchange,
+                        onEdit: { withAnimation(.liquid) { (hunt.pocket, isWritingMore) = (.web, true) } },
+                        onCheckAccess: {
+                            if let project = hunt.project {
+                                AccessRunner.of(project.id).pick(exchange)
+                            }
+                            withAnimation(.liquid) { tab = .access }
+                        }
+                    )
                         .frame(maxWidth: 460)
                         .padding(.bottom, PocketView.beltSpace)
                         .transition(.move(edge: .trailing).combined(with: .opacity))
@@ -41,12 +53,13 @@ struct WebPocket: View {
             }
         }
         .padding([.horizontal, .top], 14)
+        .onChange(of: hunt.accessCheck, initial: true) { if hunt.accessCheck != nil { tab = .access } }
         .sheet(isPresented: $isEditingValues) { EnvironmentForm(hunt: hunt) }
         .fileImporter(isPresented: $isPicking, allowedContentTypes: [UTType(filenameExtension: "har") ?? .json, .json]) { result in
             guard case .success(let url) = result else { return }
             let isOpen = url.startAccessingSecurityScopedResource()
             defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
-            do { let data = try Data(contentsOf: url); withAnimation(.liquid) { hunt.bringIn(data) } } catch { hunt.problem = error.localizedDescription }
+            do { let data = try Data(contentsOf: url); let before = hunt.project?.saved.count ?? 0; withAnimation(.liquid) { hunt.bringIn(data); if hunt.project?.saved.count ?? 0 > before { tab = .saved } } } catch { hunt.problem = error.localizedDescription }
         }
     }
 
@@ -74,7 +87,7 @@ struct WebPocket: View {
                 .buttonStyle(Pill(isRound: true)).help("Save this request").accessibilityLabel("Save this request")
                 .popover(isPresented: $isSaving) { SaveForm(hunt: hunt) { tab = .saved } }
             Button { isPicking = true } label: { Image(systemName: "square.and.arrow.down.fill") }
-                .buttonStyle(Pill(isRound: true)).help("Bring in a HAR file from a browser, or a collection or environment from Postman").accessibilityLabel("Bring in a file")
+                .buttonStyle(Pill(isRound: true)).help("Bring in a HAR file from a browser, a collection or environment from Postman, or an OpenAPI or GraphQL schema in JSON").accessibilityLabel("Bring in a file")
             Button(hunt.isSending ? "Sending…" : "Send", action: send).buttonStyle(Pill(tone: .hot)).disabled(hunt.isSending)
         }
     }
@@ -95,11 +108,7 @@ struct WebPocket: View {
 
     private var header: some View {
         HStack(spacing: 16) {
-            choice("Requests", .requests)
-            choice("Not opened (\(addresses.count))", .waiting)
-            choice("Saved (\(hunt.project?.saved.count ?? 0))", .saved)
-            choice(hunt.browser.held.isEmpty ? "Browser" : "Browser (\(hunt.browser.held.count))", .browser)
-            Spacer()
+            ScrollView(.horizontal) { choices }.scrollIndicators(.never)
             if let host = hunt.host {
                 Button { withAnimation(.liquid) { hunt.host = nil } } label: { Label("Only \(host)", systemImage: "xmark") }
                     .buttonStyle(.plain).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.mark).lineLimit(1).help("Show every site")
@@ -108,6 +117,16 @@ struct WebPocket: View {
         .padding(.horizontal, 18)
         .frame(height: 38)
         .background(Palette.mist, in: .capsule)
+    }
+    private var choices: some View {
+        HStack(spacing: 16) {
+            choice("Requests", .requests)
+            choice("Not opened (\(addresses.count))", .waiting)
+            choice("Saved (\(hunt.project?.saved.count ?? 0))", .saved)
+            choice(hunt.proxy.held.isEmpty ? "Proxy" : "Proxy (\(hunt.proxy.held.count))", .proxy)
+            choice("Access", .access)
+            choice("Repeat", .runs)
+        }
     }
     private func choice(_ title: String, _ value: Tab) -> some View {
         Button(title) { tab = value }.buttonStyle(.plain).font(.wide(12, .bold)).foregroundStyle(tab == value ? Palette.ink : Palette.soft).fixedSize().accessibilityAddTraits(tab == value ? .isSelected : [])
@@ -163,11 +182,16 @@ private struct ExchangeView: View {
     let hunt: Hunt
     let exchange: Exchange
     let onEdit: () -> Void
+    let onCheckAccess: () -> Void
     @State private var showsRequest = false
+    @State private var isComparing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(exchange.method) \(exchange.path)").font(.wide(16, .heavy)).lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 12) {
+                Text("\(exchange.method) \(exchange.path)").font(.wide(16, .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+                Button("Compare with…") { isComparing = true }.buttonStyle(Pill(tone: .ghost)).fixedSize().help("See what is different in another answer")
+            }
             HStack(spacing: 14) {
                 part("Response", isOn: !showsRequest) { showsRequest = false }
                 part("Request", isOn: showsRequest) { showsRequest = true }
@@ -176,23 +200,16 @@ private struct ExchangeView: View {
             }
             CodeText(showsRequest ? exchange.requestText : exchange.responseText, color: Palette.onPanel)
             HStack(spacing: 6) {
-                Menu("Keep as proof") {
-                    Button("New finding") { withAnimation(.liquid) { hunt.addFinding(proof: exchange.id) } }
-                    if !hunt.findings.isEmpty { Divider() }
-                    ForEach(hunt.findings) { finding in
-                        Toggle(finding.name, isOn: Binding { finding.proofs.contains(exchange.id) } set: { _ in hunt.toggle(exchange.id, in: finding.id) })
-                    }
-                }
-                .menuStyle(.button)
-                .buttonStyle(Pill(tone: .hot))
-                .fixedSize()
+                KeepMenu(hunt: hunt, id: exchange.id)
                 Button("Copy as cURL") { PocketView.copy(exchange.curl) }.buttonStyle(Pill(tone: .ghost)).help("It may hold passwords and cookies")
+                Button("Check access") { onCheckAccess() }.buttonStyle(Pill(tone: .ghost)).help("Send this request as other accounts, or signed out")
                 Button("Edit and resend") { hunt.write(exchange); onEdit() }.buttonStyle(Pill(tone: .ghost))
             }
         }
         .foregroundStyle(.white)
         .padding(20)
         .background(Palette.panel, in: .rect(cornerRadius: 30, style: .continuous))
+        .sheet(isPresented: $isComparing) { CompareView(hunt: hunt, first: exchange) }
     }
 
     private func part(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {

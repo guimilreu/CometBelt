@@ -94,3 +94,24 @@ struct Field: View {
             .onSubmit(onSubmit)
     }
 }
+
+/// Keeps something as proof, in a new finding or in those that are already there.
+struct KeepMenu: View {
+    let hunt: Hunt
+    let id: UUID
+    /// Puts in the project what is not there yet.
+    var onKeep: () -> Void = {}
+
+    var body: some View {
+        Menu("Keep as proof") {
+            Button("New finding") { withAnimation(.liquid) { onKeep(); hunt.addFinding(proof: id) } }
+            if !hunt.findings.isEmpty { Divider() }
+            ForEach(hunt.findings) { finding in
+                Toggle(finding.name, isOn: Binding { finding.proofs.contains(id) } set: { _ in onKeep(); hunt.toggle(id, in: finding.id) })
+            }
+        }
+        .menuStyle(.button)
+        .buttonStyle(Pill(tone: .hot))
+        .fixedSize()
+    }
+}
