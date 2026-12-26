@@ -118,7 +118,7 @@ struct ConsoleLine: Identifiable, Equatable {
     private func attach(_ params: JSON, from parent: String?) {
         guard let session = params["sessionId"].string, let target = params["targetInfo"]["targetId"].string, let kind = params["targetInfo"]["type"].string else { return }
         // Both the browser and a page tell about the same worker.
-        guard targets.insert(target).inserted else { return cdp.post("Target.detachFromTarget", ["sessionId": .text(session)]) }
+        guard targets.insert(target).inserted else { return cdp.post("Target.detachFromTarget", ["sessionId": .text(session)], session: parent) }
         kinds[session] = kind
         guard ["page", "iframe", "worker", "shared_worker", "service_worker"].contains(kind) else { return cdp.post("Runtime.runIfWaitingForDebugger", session: session) }
         places[session] = kind == "page" ? target : parent.flatMap { places[$0] } ?? ""
