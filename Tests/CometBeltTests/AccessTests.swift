@@ -122,6 +122,12 @@ import Testing
 
         let all = Access.uniqueExchanges(in: exchanges, account: alice, scope: scope, includeMutations: true)
         #expect(all.map(\.method) == ["POST", "GET"])
+
+        // Capped at Access.limit (100) unique requests.
+        let many = (0..<120).map { i in
+            Exchange(date: now.addingTimeInterval(Double(i)), method: "GET", url: "https://api.example.com/item/\(i)", status: 200, account: alice)
+        }
+        #expect(Access.uniqueExchanges(in: many, account: alice, scope: scope).count == Access.limit)
     }
 
     @Test func replaysDraftAndCapturedRequests() async throws {
@@ -259,18 +265,165 @@ import Testing
         #expect(!runner.isRunning && check.attempts.count == 1 && check.attempts[0].verdict == .failed && check.attempts[0].problem?.hasPrefix("Stopped") == true)
     }
 
+    @Test func stopAndProjectSwitchCancelInFlightAndSendNothingAfter() async throws {
+        // 1. Stop mid-batch sends nothing afterwards.
+        let site = try await Site { _, _ in Site.page("ok") }
+        let hunt = makeHunt()
+        defer { site.listener.cancel(); hunt.delete() }
+
+        let alice = hunt.addAccount()
+        let now = Date()
+        hunt.add {
+            $0.exchanges = (1...20).map { i in
+                Exchange(date: now.addingTimeInterval(Double(i)), method: "GET", url: site.address + "/p/\(i)", status: 200, responseBody: "ok", account: alice.id)
+            }
+        }
+        let batchRunner = AccessRunner()
+        batchRunner.speed = 10
+        batchRunner.target = .account(alice.id)
+        batchRunner.start(hunt)
+        await Bench.wait { site.requests.count >= 2 }
+        batchRunner.stop()
+        await Bench.wait(1) { !batchRunner.isRunning }
+        let countAfterStop = site.requests.count
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(!batchRunner.isRunning && site.requests.count == countAfterStop && countAfterStop <= 4)
+
+        // 2. Switching projects cancels an in-flight request against a silent server immediately.
+        let silent = try NWListener(using: .tcp)
+        nonisolated(unsafe) var connections: [NWConnection] = []
+        silent.newConnectionHandler = { connection in connections.append(connection); connection.start(queue: .main) }
+        await withCheckedContinuation { done in
+            silent.stateUpdateHandler = { if case .ready = $0 { done.resume() } }
+            silent.start(queue: .main)
+        }
+        defer { silent.cancel() }
+
+        let base = Exchange(method: "GET", url: "http://127.0.0.1:\(silent.port!.rawValue)/hang", status: 200, responseBody: "ok")
+        hunt.add { $0.exchanges.append(base) }
+        let hangRunner = AccessRunner()
+        hangRunner.pick(base)
+        hangRunner.start(hunt)
+        await Bench.wait { !connections.isEmpty }
+
+        hunt.create(name: "Other", allowed: "example.com", denied: "")
+        await Bench.wait(2) { !hangRunner.isRunning }
+        #expect(!hangRunner.isRunning && hunt.problem == nil)
+        let connsAfterSwitch = connections.count
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(connections.count == connsAfterSwitch)
+    }
+
+    @Test func enforcesScopeMidRunRateLimitRetryAfterAndThreeFailures() async throws {
+        // 1. Rate limit clamps speed > 10 down to 10/s, including pacing after draft baseline.
+        let fastSite = try await Site { _, _ in Site.page("ok") }
+        let hunt = makeHunt()
+        defer { fastSite.listener.cancel(); hunt.delete() }
+
+        let envA = Environment(name: "A", variables: [Variable(name: "k", value: "a")])
+        let envB = Environment(name: "B", variables: [Variable(name: "k", value: "b")])
+        hunt.setEnvironments([envA, envB])
+        hunt.use(envA.id)
+        hunt.draft = Draft(method: "GET", address: fastSite.address + "/rate", headers: "X-Key: {{k}}", body: "")
+
+        let paced = AccessRunner()
+        paced.speed = 100 // Must clamp to 10/s
+        paced.includesSignedOut = true
+        paced.selectedEnvironments = [envB.id]
+        paced.usesCustom = true
+        paced.customHeaders = "X-Key: c"
+
+        let clock = ContinuousClock(), start = clock.now
+        paced.start(hunt)
+        await Bench.wait { !paced.isRunning }
+        // 4 requests (baseline + 3 identities) at max 10/s take at least 300 ms.
+        #expect(fastSite.requests.count == 4 && clock.now - start >= .milliseconds(300))
+
+        // 2. Scope change mid-run stops immediately.
+        let alice = hunt.addAccount()
+        let now = Date()
+        hunt.add {
+            $0.exchanges = (1...20).map { i in
+                Exchange(date: now.addingTimeInterval(Double(i)), method: "GET", url: fastSite.address + "/s/\(i)", status: 200, responseBody: "ok", account: alice.id)
+            }
+        }
+        let midRun = AccessRunner()
+        midRun.speed = 10
+        midRun.target = .account(alice.id)
+        let beforeMidRun = fastSite.requests.count
+        midRun.start(hunt)
+        await Bench.wait { fastSite.requests.count > beforeMidRun }
+        hunt.edit(name: "Mine", allowed: "example.com", denied: "")
+        await Bench.wait { !midRun.isRunning }
+        #expect(hunt.problem == "127.0.0.1 is out of scope, so nothing was sent")
+        #expect(fastSite.requests.count - beforeMidRun <= 4)
+
+        // 3. 503 with Retry-After stops the run.
+        hunt.edit(name: "Mine", allowed: "127.0.0.1", denied: "")
+        let retrySite = try await Site { _, _ in Site.page("", status: "503 Service Unavailable", headers: ["Retry-After: 5"]) }
+        defer { retrySite.listener.cancel() }
+        let retryBase1 = Exchange(date: now.addingTimeInterval(1), method: "GET", url: retrySite.address + "/r1", status: 200, responseBody: "ok", account: alice.id)
+        let retryBase2 = Exchange(date: now.addingTimeInterval(2), method: "GET", url: retrySite.address + "/r2", status: 200, responseBody: "ok", account: alice.id)
+        hunt.add { $0.exchanges = [retryBase1, retryBase2] }
+        let retryRunner = AccessRunner()
+        retryRunner.speed = 10
+        retryRunner.target = .account(alice.id)
+        retryRunner.start(hunt)
+        await Bench.wait { !retryRunner.isRunning }
+        #expect(retrySite.requests.count == 1 && hunt.problem == "Stopped, because the site asked to slow down")
+
+        // 4. Three consecutive network failures stop the run (out of 5 queued requests).
+        let dropListener = try NWListener(using: .tcp)
+        dropListener.newConnectionHandler = { connection in
+            connection.start(queue: .main)
+            connection.cancel()
+        }
+        await withCheckedContinuation { done in
+            dropListener.stateUpdateHandler = { if case .ready = $0 { done.resume() } }
+            dropListener.start(queue: .main)
+        }
+        defer { dropListener.cancel() }
+        let failPort = dropListener.port!.rawValue
+        hunt.add {
+            $0.accessChecks = []
+            $0.exchanges = (1...5).map { i in
+                Exchange(date: now.addingTimeInterval(Double(i)), method: "GET", url: "http://127.0.0.1:\(failPort)/f/\(i)", status: 200, responseBody: "ok", account: alice.id)
+            }
+        }
+        let failRunner = AccessRunner()
+        failRunner.speed = 10
+        failRunner.target = .account(alice.id)
+        failRunner.start(hunt)
+        await Bench.wait { !failRunner.isRunning }
+        #expect(hunt.accessChecks.count == 3 && hunt.accessChecks.allSatisfy { $0.attempts.first?.verdict == .failed })
+        #expect(hunt.problem == "Stopped, because the site stopped answering")
+    }
+
     @Test func reportHidesSecretsAndProofOpensAccess() throws {
         let hunt = makeHunt("api.example.com")
         defer { hunt.delete() }
 
+        let env = Environment(name: "Prod", variables: [Variable(name: "custom", value: "env-hush-9876", isSecret: true)])
+        hunt.setEnvironments([env])
+
         let base = Exchange(
-            method: "GET", url: "https://api.example.com/v2/orders/981",
-            requestHeaders: [Header(name: "Cookie", value: "sid=secret-alice-cookie")],
-            status: 200, responseBody: #"{"id":981,"token":"supersecret123"}"#
+            method: "GET", url: "https://api.example.com/v2/orders/981?api_key=query-secret-1",
+            requestHeaders: [
+                Header(name: "Cookie", value: "sid=secret-alice-cookie"),
+                Header(name: "X-Session-Id", value: "sess-alice-999"),
+                Header(name: "CSRF-Token", value: "csrf-alice-888"),
+                Header(name: "X-Custom", value: "env-hush-9876")
+            ],
+            status: 200,
+            responseHeaders: [Header(name: "Set-Cookie", value: "sid=resp-cookie-777")],
+            responseBody: #"{"id":981,"token":"supersecret123","jwt":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig999"}"#
         )
         let replay = Exchange(
-            method: "GET", url: "https://api.example.com/v2/orders/981",
-            requestHeaders: [Header(name: "Cookie", value: "sid=secret-bob-cookie")],
+            method: "GET", url: "https://api.example.com/v2/orders/981?api_key=query-secret-1",
+            requestHeaders: [
+                Header(name: "Cookie", value: "sid=secret-bob-cookie"),
+                Header(name: "Authorization", value: "Bearer bob-bearer-token")
+            ],
             status: 200, responseBody: #"{"id":981,"token":"supersecret123"}"#
         )
         let attempt = Access.evaluate(original: base, replay: replay, who: "Account B", source: .browser)
@@ -292,19 +445,45 @@ import Testing
         hunt.openProof(check.id)
         #expect(hunt.pocket == .web && hunt.accessCheck == check.id)
 
-        // Report Markdown includes Where, table, and redacts cookies/tokens.
+        // Report Markdown includes Where, table, and redacts cookies, tokens, session/CSRF headers, JWTs, and secret env values.
         let md = Report.markdown(finding, in: try #require(hunt.project))
         #expect(md.contains("- **Where:** api.example.com"))
         #expect(md.contains("| Account B | Open browser | 200 |"))
-        #expect(!md.contains("secret-alice-cookie"))
-        #expect(!md.contains("secret-bob-cookie"))
-        #expect(!md.contains("supersecret123"))
+        for secret in ["secret-alice-cookie", "secret-bob-cookie", "sess-alice-999", "csrf-alice-888", "env-hush-9876", "resp-cookie-777", "supersecret123", "bob-bearer-token", "query-secret-1", "eyJhbGciOiJIUzI1NiJ9"] {
+            #expect(!md.contains(secret), "leaked \(secret)")
+        }
 
-        // Codable round-trip & backward compatibility with legacy placeholder JSON.
+        // Codable round-trip & backward compatibility with legacy projects (v1 without accessChecks, and stub AccessCheck).
         #expect(try JSONDecoder().decode(AccessCheck.self, from: JSONEncoder().encode(check)) == check)
-        let legacy = Data(#"{"id":"00000000-0000-0000-0000-000000000001","date":0}"#.utf8)
-        let decoded = try JSONDecoder().decode(AccessCheck.self, from: legacy)
-        #expect(decoded.method == "GET" && decoded.attempts.isEmpty)
+        let store = Store(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: store.folder) }
+        try FileManager.default.createDirectory(at: store.folder, withIntermediateDirectories: true)
+        let v1JSON = #"{"id":"00000000-0000-0000-0000-000000000010","created":1,"name":"V1","scope":{"allowed":["example.com"],"denied":[]}}"#
+        let stubJSON = #"{"id":"00000000-0000-0000-0000-000000000020","created":2,"name":"Stub","scope":{"allowed":["example.com"],"denied":[]},"accessChecks":[{"id":"00000000-0000-0000-0000-000000000001","date":0}]}"#
+        try Data(v1JSON.utf8).write(to: store.folder.appending(path: "v1.json"))
+        try Data(stubJSON.utf8).write(to: store.folder.appending(path: "stub.json"))
+        let loaded = store.load()
+        #expect(loaded.map(\.name) == ["V1", "Stub"])
+        #expect(loaded[0].accessChecks.isEmpty)
+        #expect(loaded[1].accessChecks.count == 1 && loaded[1].accessChecks[0].method == "GET" && loaded[1].accessChecks[0].attempts.isEmpty)
+    }
+
+    @Test func errorMessagesDoNotLeakSecrets() async throws {
+        let hunt = makeHunt("example.com")
+        defer { hunt.delete() }
+        let env = Environment(name: "Secret", variables: [Variable(name: "secret", value: "top-secret-token-77", isSecret: true)])
+        hunt.setEnvironments([env])
+        hunt.use(env.id)
+
+        // Malformed baseline URL with embedded secret must not leak into hunt.problem.
+        let badBase = Exchange(method: "GET", url: "not a url?token=top-secret-token-77", status: 200, responseBody: "ok")
+        hunt.add { $0.exchanges.append(badBase) }
+        let runner = AccessRunner()
+        runner.pick(badBase)
+        runner.start(hunt)
+        await Bench.wait { !runner.isRunning }
+        let problem = try #require(hunt.problem)
+        #expect(!problem.contains("top-secret-token-77"))
     }
 
     @Test(.enabled(if: Engine.installed != nil)) func usesLiveCookiesFromOpenBrowserAccount() async throws {

@@ -91,6 +91,7 @@ struct ProofItem: Identifiable, Equatable {
 
     func select(_ id: UUID) {
         guard id != project?.id, let new = projects.first(where: { $0.id == id }) else { return }
+        if let old = project { AccessRunner.stop(old.id) }
         flush()
         chrome.quit()
         project = new
@@ -120,6 +121,7 @@ struct ProofItem: Identifiable, Equatable {
     }
     func delete() {
         guard let project else { return }
+        AccessRunner.stop(project.id)
         saving?.cancel()
         saving = nil
         chrome.quit()

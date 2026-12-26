@@ -28,12 +28,42 @@ import SwiftUI
         }
     }
 
+    private final class Weak {
+        weak var value: AccessRunner?
+        init(_ value: AccessRunner) { self.value = value }
+    }
+
     private static var all: [UUID: AccessRunner] = [:]
+    private static var active: [UUID: [Weak]] = [:]
+
     static func of(_ project: UUID) -> AccessRunner {
         if let old = all[project] { return old }
         let new = AccessRunner()
         all[project] = new
         return new
+    }
+
+    /// Cancels any check running for a project (called when switching or deleting projects).
+    static func stop(_ project: UUID) {
+        let runners = active.removeValue(forKey: project) ?? []
+        for entry in runners { entry.value?.stop() }
+    }
+
+    private func register(for project: UUID) {
+        Self.active[project, default: []].removeAll { $0.value == nil || $0.value === self }
+        Self.active[project, default: []].append(Weak(self))
+    }
+
+    private func unregister(for project: UUID) {
+        Self.active[project]?.removeAll { $0.value == nil || $0.value === self }
+        if Self.active[project]?.isEmpty == true { Self.active[project] = nil }
+    }
+
+    private var rate: Int { max(1, min(speed, Access.speeds.max() ?? 10)) }
+
+    private static func safeError(_ error: any Error, in project: Project?) -> String {
+        let secrets = project?.environments.flatMap(\.variables).filter(\.isSecret).map(\.value) ?? []
+        return Secrets.hide(error.localizedDescription, values: secrets)
     }
 
     var target = Target.draft
@@ -43,7 +73,7 @@ import SwiftUI
     /// Non-active environments turned on when checking the composer draft.
     var selectedEnvironments: Set<UUID> = []
     var usesCustom = false
-    var customName = "Another sign-in"
+    var customName = "Custom"
     var customHeaders = ""
     /// Only used in batch mode for an account's captured requests.
     var includeMutations = false
@@ -104,16 +134,21 @@ import SwiftUI
             do {
                 filled = try rawDraft.filled(with: project.variables)
             } catch {
-                hunt.problem = error.localizedDescription
+                hunt.problem = Self.safeError(error, in: project)
                 return
             }
             let activeEnvName = project.environments.first { $0.id == project.environment }?.name ?? ""
             (isRunning, done, total) = (true, 0, identities.count + 1)
+            register(for: projectID)
             task = Task {
-                defer { (isRunning, task) = (false, nil) }
+                defer {
+                    unregister(for: projectID)
+                    (isRunning, task) = (false, nil)
+                }
+                let clock = ContinuousClock(), baselineStart = clock.now
                 let base: Exchange
                 do {
-                    guard let now = hunt.project, now.id == projectID else { return }
+                    guard !Task.isCancelled, let now = hunt.project, now.id == projectID else { return }
                     var sent = try await Client.send(
                         method: filled.method,
                         address: filled.address,
@@ -127,10 +162,18 @@ import SwiftUI
                     hunt.keep(sent, in: projectID)
                     base = fullBase
                     done += 1
+                    if sent.status == 429 || (sent.status == 503 && sent.responseHeaders.value("Retry-After") != nil) {
+                        hunt.problem = "Stopped, because the site asked to slow down"
+                        return
+                    }
                 } catch {
-                    if !Task.isCancelled { hunt.problem = error.localizedDescription }
+                    if !Task.isCancelled, let now = hunt.project, now.id == projectID {
+                        hunt.problem = Self.safeError(error, in: now)
+                    }
                     return
                 }
+                try? await clock.sleep(until: baselineStart + .seconds(1) / rate)
+                guard !Task.isCancelled, hunt.project?.id == projectID else { return }
                 await run(
                     baselines: [(exchange: base, who: activeEnvName, rawDraft: rawDraft)],
                     identities: identities,
@@ -146,8 +189,12 @@ import SwiftUI
             }
             let who = project.accounts.first { $0.id == base.account }?.name ?? ""
             (isRunning, done, total) = (true, 0, identities.count)
+            register(for: projectID)
             task = Task {
-                defer { (isRunning, task) = (false, nil) }
+                defer {
+                    unregister(for: projectID)
+                    (isRunning, task) = (false, nil)
+                }
                 await run(
                     baselines: [(exchange: base, who: who, rawDraft: nil)],
                     identities: identities,
@@ -164,8 +211,12 @@ import SwiftUI
             }
             let who = project.accounts.first { $0.id == accountID }?.name ?? ""
             (isRunning, done, total) = (true, 0, bases.count * identities.count)
+            register(for: projectID)
             task = Task {
-                defer { (isRunning, task) = (false, nil) }
+                defer {
+                    unregister(for: projectID)
+                    (isRunning, task) = (false, nil)
+                }
                 await run(
                     baselines: bases.map { ($0, who, nil) },
                     identities: identities,
@@ -219,8 +270,12 @@ import SwiftUI
         for item in baselines {
             guard !Task.isCancelled, let now = hunt.project, now.id == projectID else { return }
             let base = item.exchange
-            guard let url = URL(string: base.url), now.scope.contains(url) else {
-                hunt.problem = SendError.outOfScope(base.host.isEmpty ? base.url : base.host).localizedDescription
+            guard let url = URL(string: base.url), url.host() != nil else {
+                hunt.problem = SendError.badAddress.localizedDescription
+                return
+            }
+            guard now.scope.contains(url) else {
+                hunt.problem = SendError.outOfScope(url.host() ?? base.host).localizedDescription
                 return
             }
             let check = AccessCheck(
@@ -252,7 +307,9 @@ import SwiftUI
                     } else {
                         liveCookies = nil
                     }
-                    let (creds, source) = Access.credentials(for: account.id, url: base.url, liveCookies: liveCookies, in: current.exchanges)
+                    guard !Task.isCancelled, let afterCookies = hunt.project, afterCookies.id == projectID,
+                          afterCookies.accessChecks.contains(where: { $0.id == check.id }) else { return }
+                    let (creds, source) = Access.credentials(for: account.id, url: base.url, liveCookies: liveCookies, in: afterCookies.exchanges)
                     if let source {
                         let note = source == .browser ? "Cookies from open browser" : "Sign-in headers from past requests"
                         prepared = (base.method, base.url, Access.swap(base.requestHeaders, with: creds), base.requestBody, source, note)
@@ -279,7 +336,7 @@ import SwiftUI
                                 who: environment.name,
                                 source: .environment,
                                 verdict: .failed,
-                                problem: error.localizedDescription
+                                problem: Self.safeError(error, in: current)
                             )
                             hunt.update(accessCheck: check.id) { $0.attempts.append(missing) }
                             done += 1
@@ -298,6 +355,9 @@ import SwiftUI
                     continue
                 }
 
+                guard !Task.isCancelled, let fresh = hunt.project, fresh.id == projectID,
+                      fresh.accessChecks.contains(where: { $0.id == check.id }) else { return }
+
                 var shouldStop = false
                 do {
                     var sent = try await Client.send(
@@ -305,7 +365,7 @@ import SwiftUI
                         address: prepared.address,
                         headers: prepared.headers,
                         body: prepared.body,
-                        scope: current.scope
+                        scope: fresh.scope
                     )
                     let attempt = Access.evaluate(
                         original: base,
@@ -316,7 +376,7 @@ import SwiftUI
                         note: prepared.note
                     )
                     sent.responseBody = String(sent.responseBody.prefix(Access.kept))
-                    guard hunt.project?.id == projectID else { return }
+                    guard !Task.isCancelled, hunt.project?.id == projectID else { return }
                     hunt.keep(sent, in: projectID)
                     hunt.update(accessCheck: check.id) { $0.attempts.append(attempt) }
                     failures = 0
@@ -325,10 +385,13 @@ import SwiftUI
                         shouldStop = true
                     }
                 } catch let error as SendError {
-                    hunt.problem = error.localizedDescription
+                    if !Task.isCancelled, let now = hunt.project, now.id == projectID {
+                        hunt.problem = Self.safeError(error, in: now)
+                    }
                     return
                 } catch {
-                    let message = Task.isCancelled ? "Stopped before the answer. The site may have got it" : error.localizedDescription
+                    guard let now = hunt.project, now.id == projectID else { return }
+                    let message = Task.isCancelled ? "Stopped before the answer. The site may have got it" : Self.safeError(error, in: now)
                     let failed = AccessCheck.Attempt(
                         who: identity.label,
                         account: identity.accountID,
@@ -336,7 +399,6 @@ import SwiftUI
                         verdict: .failed,
                         problem: message
                     )
-                    guard hunt.project?.id == projectID else { return }
                     hunt.update(accessCheck: check.id) { $0.attempts.append(failed) }
                     failures += 1
                     if Task.isCancelled {
@@ -348,7 +410,7 @@ import SwiftUI
                 }
                 done += 1
                 if shouldStop { return }
-                try? await clock.sleep(until: start + .seconds(1) / speed)
+                try? await clock.sleep(until: start + .seconds(1) / rate)
             }
         }
     }
@@ -416,7 +478,12 @@ private struct AccessBoard: View {
                 }
             }
             if shown.isEmpty {
-                if all.isEmpty {
+                if all.isEmpty, runner.isRunning {
+                    Empty(
+                        title: "Checking…",
+                        text: "Sending requests one at a time, only in scope."
+                    )
+                } else if all.isEmpty {
                     Empty(
                         title: "See who is let in",
                         text: "Check the request above, pick one from Requests, or replay an account's pages as Signed out, another account, or custom headers."
@@ -460,19 +527,7 @@ private struct AccessBoard: View {
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 targetMenu(project)
-                if case .account = runner.target {
-                    Button(runner.includeMutations ? "All methods" : "Read-only") { runner.includeMutations.toggle() }
-                        .buttonStyle(Pill(tone: runner.includeMutations ? .dark : .back))
-                        .disabled(runner.isRunning)
-                        .help(runner.includeMutations ? "Includes POST, PUT, PATCH and DELETE requests" : "Only checks GET, HEAD and OPTIONS requests")
-                }
                 Spacer(minLength: 0)
-                if runner.isRunning {
-                    Text("\(runner.done) of \(runner.total)")
-                        .font(.system(size: 12, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(Palette.soft)
-                }
                 Menu("\(runner.speed) a second") {
                     ForEach(Access.speeds, id: \.self) { speed in
                         Button("\(speed) a second") { runner.speed = speed }
@@ -487,14 +542,38 @@ private struct AccessBoard: View {
                 if runner.isRunning {
                     Button { runner.stop() } label: { Label("Stop", systemImage: "stop.fill") }
                         .buttonStyle(Pill(tone: .dark))
+                        .fixedSize()
                         .help("Nothing more is sent")
                 } else {
                     Button { withAnimation(.liquid) { runner.start(hunt) } } label: { Label("Check", systemImage: "play.fill") }
                         .buttonStyle(Pill(tone: .hot))
+                        .fixedSize()
                         .disabled(!canStart)
                         .opacity(canStart ? 1 : 0.45)
                         .help("Sends the same request as each chosen sign-in, only in scope")
                 }
+            }
+
+            if case .account = runner.target {
+                HStack(spacing: 8) {
+                    Button(runner.includeMutations ? "All methods" : "Read-only") { runner.includeMutations.toggle() }
+                        .buttonStyle(Pill(tone: runner.includeMutations ? .dark : .back))
+                        .fixedSize()
+                        .disabled(runner.isRunning)
+                        .help(runner.includeMutations ? "Includes POST, PUT, PATCH and DELETE requests" : "Only checks GET, HEAD and OPTIONS requests")
+                    if runner.isRunning {
+                        Text("\(runner.done) of \(runner.total)")
+                            .font(.system(size: 12, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(Palette.soft)
+                    }
+                    Spacer(minLength: 0)
+                }
+            } else if runner.isRunning {
+                Text("Checking \(runner.done) of \(runner.total)…")
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.soft)
             }
 
             HStack(spacing: 8) {
@@ -545,7 +624,7 @@ private struct AccessBoard: View {
                         .textFieldStyle(.plain)
                         .font(.system(size: 13, weight: .semibold))
                         .padding(.horizontal, 14)
-                        .frame(width: 150, height: 34)
+                        .frame(width: 120, height: 34)
                         .background(Palette.back, in: .capsule)
                         .disabled(runner.isRunning)
                     CodeText($runner.customHeaders)
@@ -596,12 +675,12 @@ private struct AccessBoard: View {
             }
         } label: {
             Text(targetTitle(project))
+                .lineLimit(1)
                 .truncationMode(.middle)
-                .frame(maxWidth: 280)
         }
         .menuStyle(.button)
         .buttonStyle(Pill(tone: .back))
-        .fixedSize()
+        .frame(maxWidth: 280, alignment: .leading)
         .disabled(runner.isRunning)
         .help("Choose what to check: the request above, one captured request, or an account's requests")
         .accessibilityLabel("What to check")
@@ -670,13 +749,13 @@ private struct AccessBoard: View {
                 }
                 .buttonStyle(.plain)
 
-                HStack(spacing: 8) {
-                    Text("Baseline\(check.originalWho.isEmpty ? "" : " (\(check.originalWho))"): \(check.originalStatus), \(check.originalSize.formatted()) B")
-                        .font(.system(size: 12, weight: .medium))
-                        .monospacedDigit()
-                        .foregroundStyle(Palette.soft)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
+                Text("Baseline\(check.originalWho.isEmpty ? "" : " (\(check.originalWho))"): \(check.originalStatus), \(check.originalSize.formatted()) B")
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(Palette.soft)
+                    .lineLimit(1)
+
+                HStack(spacing: 6) {
                     if let originalID = check.original, let original = hunt.exchanges.first(where: { $0.id == originalID }) {
                         Button("See baseline") {
                             withAnimation(.liquid) { hunt.exchange = hunt.exchange == originalID ? nil : originalID }
@@ -692,6 +771,7 @@ private struct AccessBoard: View {
                             .accessibilityLabel("Check this request again")
                     }
                     KeepMenu(hunt: hunt, id: check.id)
+                    Spacer(minLength: 0)
                     Button { withAnimation(.liquid) { hunt.deleteAccessCheck(check.id) } } label: { Image(systemName: "trash.fill") }
                         .buttonStyle(Pill(tone: .back, isRound: true))
                         .help("Delete this check. Its requests stay")
@@ -723,10 +803,13 @@ private struct AccessBoard: View {
                     Text("\(Text(check.host).foregroundStyle(Palette.soft))\(check.path)")
                         .lineLimit(1).truncationMode(.middle)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .layoutPriority(1)
                     Text(summaryLine(check))
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(check.hasSame ? Palette.mark : Palette.soft)
                         .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 200, alignment: .trailing)
                     if isProof {
                         Image(systemName: "bookmark.fill").foregroundStyle(Palette.hot).accessibilityLabel("Kept as proof")
                     }
@@ -763,29 +846,27 @@ private struct AccessBoard: View {
                 HStack(spacing: 10) {
                     Circle().fill(dotColor).frame(width: 8, height: 8)
                         .accessibilityLabel(attempt.verdict.name)
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(attempt.who).fontWeight(.semibold).lineLimit(1)
-                        if let note = attempt.note {
-                            Text(note).font(.system(size: 11, weight: .medium)).opacity(0.65).lineLimit(1)
+                        if let problem = attempt.problem {
+                            Text(problem)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(isOn ? Palette.onInk : Palette.bad)
+                                .lineLimit(2)
+                        } else {
+                            let detail = "\(attempt.size.formatted()) B" + (attempt.note.map { " · \($0)" } ?? "")
+                            Text(detail)
+                                .font(.system(size: 11, weight: .medium))
+                                .opacity(0.65)
+                                .lineLimit(1)
                         }
                     }
-                    .frame(minWidth: 100, alignment: .leading)
-                    Spacer(minLength: 4)
-                    if let problem = attempt.problem {
-                        Text(problem)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(isOn ? Palette.onInk : Palette.bad)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.trailing)
-                    } else {
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if attempt.problem == nil {
                         Text(attempt.verdict == .blocked ? "Blocked" : "\(attempt.verdict.name) · \(attempt.percent)%")
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(isOn ? Palette.onInk : attempt.verdict == .same ? Palette.mark : Palette.soft)
                             .fixedSize()
-                        Text("\(attempt.size.formatted()) B")
-                            .font(.system(size: 12, weight: .medium))
-                            .opacity(0.65)
-                            .frame(width: 72, alignment: .trailing)
                         Text("\(attempt.status)")
                             .fontWeight(.bold)
                             .frame(width: 34, alignment: .trailing)

@@ -82,7 +82,7 @@ nonisolated enum Secrets {
     /// Very short values are left alone: covering every "1" would ruin the text.
     static func hide(_ text: String, values: [String] = []) -> String {
         values.filter { $0.count >= 4 }.sorted { $0.count > $1.count }.reduce(text) { $0.replacingOccurrences(of: $1, with: "[hidden]") }
-            .replacing(/(?im)^((?:proxy-)?authorization|cookie|set-cookie|x-[\w-]*(?:key|token|secret|auth)[\w-]*|api-?key)(:[ \t]*).+$/) { "\($0.1)\($0.2)[hidden]" }
+            .replacing(/(?im)^((?:proxy-)?authorization|cookie|set-cookie|x-[\w-]*(?:key|token|secret|auth|session|csrf|xsrf|jwt|credential)[\w-]*|(?:api|csrf|xsrf)-?(?:key|token))(:[ \t]*).+$/) { "\($0.1)\($0.2)[hidden]" }
             .replacing(/(?i)("[\w-]*(?:password|passwd|secret|token|api_?key|session_?id)[\w-]*"\s*:\s*)(?:"(?:[^"\\]|\\.)*"|[\w.+-]+)/) { "\($0.1)\"[hidden]\"" }
             .replacing(/(?i)([?&\s]|^)([\w-]*(?:password|passwd|secret|token|api_?key|session_?id)[\w-]*=)[^&\s"']+/) { "\($0.1)\($0.2)[hidden]" }
             .replacing(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/, with: "[hidden]")

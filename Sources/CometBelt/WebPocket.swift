@@ -199,11 +199,23 @@ private struct ExchangeView: View {
                 Text("\(exchange.status) in \(exchange.milliseconds) ms").font(.system(size: 12, weight: .semibold)).monospacedDigit().foregroundStyle(.white.opacity(0.65))
             }
             CodeText(showsRequest ? exchange.requestText : exchange.responseText, color: Palette.onPanel)
-            HStack(spacing: 6) {
-                KeepMenu(hunt: hunt, id: exchange.id)
-                Button("Copy as cURL") { PocketView.copy(exchange.curl) }.buttonStyle(Pill(tone: .ghost)).help("It may hold passwords and cookies")
-                Button("Check access") { onCheckAccess() }.buttonStyle(Pill(tone: .ghost)).help("Send this request as other accounts, or signed out")
-                Button("Edit and resend") { hunt.write(exchange); onEdit() }.buttonStyle(Pill(tone: .ghost))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    KeepMenu(hunt: hunt, id: exchange.id)
+                    Button("Copy as cURL") { PocketView.copy(exchange.curl) }.buttonStyle(Pill(tone: .ghost)).help("It may hold passwords and cookies")
+                    Button("Check access") { onCheckAccess() }.buttonStyle(Pill(tone: .ghost)).help("Send this request as other accounts, or signed out")
+                    Button("Edit and resend") { hunt.write(exchange); onEdit() }.buttonStyle(Pill(tone: .ghost))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        KeepMenu(hunt: hunt, id: exchange.id)
+                        Button("Edit and resend") { hunt.write(exchange); onEdit() }.buttonStyle(Pill(tone: .ghost))
+                    }
+                    HStack(spacing: 6) {
+                        Button("Check access") { onCheckAccess() }.buttonStyle(Pill(tone: .ghost)).help("Send this request as other accounts, or signed out")
+                        Button("Copy as cURL") { PocketView.copy(exchange.curl) }.buttonStyle(Pill(tone: .ghost)).help("It may hold passwords and cookies")
+                    }
+                }
             }
         }
         .foregroundStyle(.white)
