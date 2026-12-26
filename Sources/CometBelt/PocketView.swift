@@ -138,7 +138,7 @@ private struct ReportPocket: View {
                         .sheet(isPresented: $isEditingTemplate) { TemplateForm(hunt: hunt) }
                     Spacer()
                     if hunt.findings.contains(where: { $0.readyAt != nil }) {
-                        Button("Save report…", action: save).buttonStyle(Pill(tone: .hot)).help("Every finding that is ready, in Markdown")
+                        Button("Save report…", action: save).buttonStyle(Pill(tone: .hot)).help("Every finding that is ready, in Markdown. Pictures go in a folder beside it, named images")
                     }
                 }
                 ScrollView {
@@ -186,7 +186,8 @@ private struct ReportPocket: View {
         panel.nameFieldStringValue = "\(project.name) report.md"
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try Report.markdown(project).write(to: url, atomically: true, encoding: .utf8) } catch { hunt.problem = "The report could not be saved: \(error.localizedDescription)" }
+        do { try Report.markdown(project).write(to: url, atomically: true, encoding: .utf8) } catch { return hunt.problem = "The report could not be saved: \(error.localizedDescription)" }
+        do { if let files = hunt.files { try project.savePictures(from: files, beside: url) } } catch { hunt.problem = "The report was saved without all of its pictures: \(error.localizedDescription)" }
     }
 }
 
@@ -250,7 +251,10 @@ private struct FindingEditor: View {
                 Button { withAnimation(.liquid) { hunt.update(finding.id) { $0.readyAt = $0.readyAt == nil ? Date() : nil } } } label: { Label(finding.readyAt == nil ? "Mark as ready" : "Ready", systemImage: "checkmark") }
                     .buttonStyle(Pill(tone: finding.readyAt == nil ? .hot : .dark))
                 Button("Copy as Markdown") { if let project = hunt.project { PocketView.copy(Report.markdown(finding, in: project)) } }.buttonStyle(Pill(tone: .back)).help("Passwords, tokens and cookies are hidden")
-                Spacer()
+                if hunt.project?.pictures(of: finding).isEmpty == false {
+                    Text("Pictures are not in the copy").font(.system(size: 12, weight: .medium)).foregroundStyle(Palette.soft).lineLimit(2).help("Save the report to get them")
+                }
+                Spacer(minLength: 0)
                 Button { withAnimation(.liquid) { hunt.deleteFinding(finding.id) } } label: { Image(systemName: "trash.fill") }.buttonStyle(Pill(tone: .back, isRound: true)).help("Delete this finding").accessibilityLabel("Delete this finding")
             }
         }
